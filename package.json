@@ -1,0 +1,16 @@
+{
+  "name": "ysp-pwa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "YSP — You Save Play (Web App / PWA para iPhone iOS + Backend portátil yt-dlp/FFmpeg)",
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:web": "npm --prefix web run dev",
+    "build:server": "npm --prefix server run build",
+    "build:web": "npm --prefix web run build",
+    "build": "npm run build:server && npm run build:web",
+    "test:server": "npm --prefix server test",
+    "test:web": "npm --prefix web test",
+    "test": "npm run test:server && npm run test:web"
+  }
+}

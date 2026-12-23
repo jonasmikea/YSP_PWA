@@ -1,0 +1,26 @@
+{
+  "name": "YSP — You Save Play",
+  "short_name": "YSP",
+  "description": "Baixe vídeos, áudios MP3/M4A/OPUS e links do Spotify no iPhone e em qualquer navegador.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0C0C0F",
+  "theme_color": "#0C0C0F",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

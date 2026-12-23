@@ -1,0 +1,25 @@
+{
+  "slug": "YSP_PWA",
+  "name": "YSP — You Save Play (iPhone / Web PWA)",
+  "description": "Versão Web/PWA do YSP feita para iPhone (iOS) e qualquer navegador: baixe vídeos, áudios MP3/M4A/OPUS e links do Spotify sem precisar de App Store ou AltStore.",
+  "longDescription": "Web App instalável (PWA) do ecossistema YSP — You Save Play otimizado para Safari no iPhone (iOS) com Safe Areas, ícone na Tela de Início, Atalho iOS no menu Compartilhar, busca no YouTube sem API Key, streaming pré-download e suporte a YouTube, YouTube Music, Spotify (faixas, álbuns e playlists com casamento de master oficial), TikTok, Instagram e +1.000 sites. Arquitetura desacoplada com frontend no GitHub Pages e backend portátil (Docker para nuvem ou execução local no PC via Cloudflare Tunnel).",
+  "type": "external",
+  "category": "Mídia",
+  "version": "1.0.0",
+  "tags": ["ios", "iphone", "pwa", "web", "spotify", "video", "audio", "yt-dlp"],
+  "icon": "smartphone",
+  "platform": "iOS (Safari PWA) · Web",
+  "featured": true,
+  "order": 3,
+  "published": true,
+  "cover": "web/public/icons/icon-512.png",
+  "externalUrl": "https://jonasmikea.github.io/YSP_PWA/",
+  "siteUrl": "https://jonasmikea.github.io/YSP_PWA/",
+  "demoUrl": "https://jonasmikea.github.io/YSP_PWA/",
+  "sourceUrl": "https://github.com/jonasmikea/YSP_PWA",
+  "instructions": [
+    "No iPhone, abra https://jonasmikea.github.io/YSP_PWA/ pelo Safari.",
+    "Toque no botão Compartilhar (quadrado com seta para cima) e escolha 'Adicionar à Tela de Início'.",
+    "Abra o ícone YSP na tela inicial, cole qualquer link (YouTube, Spotify, Instagram, TikTok) ou configure o Atalho iOS na aba Ajustes."
+  ]
+}

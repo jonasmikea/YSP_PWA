@@ -1,0 +1,36 @@
+name: CI — Testes YSP PWA (Server + Web)
+
+on:
+  push:
+    branches: ["main", "dev"]
+  pull_request:
+    branches: ["main", "dev"]
+
+jobs:
+  test-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install & test server
+        working-directory: server
+        run: |
+          npm install
+          npm test
+          npm run build
+
+  test-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install & test web
+        working-directory: web
+        run: |
+          npm install
+          npm test
+          npm run build
