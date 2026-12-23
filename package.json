@@ -1,6 +1,6 @@
 {
   "name": "ysp-pwa",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "YSP — You Save Play (Web App / PWA para iPhone iOS + Backend portátil yt-dlp/FFmpeg)",
   "scripts": {

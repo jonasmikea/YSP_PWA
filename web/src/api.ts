@@ -7,7 +7,7 @@ import type {
   ServerHealth
 } from './types';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 const STORAGE_API_KEY = 'ysp_pwa_api_base_url';
 const URL_REGEX = /https?:\/\/[^\s<>"]+/i;
 
@@ -33,14 +33,22 @@ export function getDefaultApiBaseUrl(): string {
 }
 
 export function getSavedApiBaseUrl(): string {
-  if (typeof window === 'undefined') return getDefaultApiBaseUrl();
+  const defaultUrl = getDefaultApiBaseUrl();
+  if (typeof window === 'undefined') return defaultUrl;
   try {
     const saved = window.localStorage.getItem(STORAGE_API_KEY);
-    if (saved && saved.trim()) return normalizeApiBaseUrl(saved);
+    if (saved && saved.trim()) {
+      const normalized = normalizeApiBaseUrl(saved);
+      if (normalized === 'https://ysp-pwa-api.onrender.com' && defaultUrl && defaultUrl !== normalized) {
+        window.localStorage.removeItem(STORAGE_API_KEY);
+        return defaultUrl;
+      }
+      return normalized;
+    }
   } catch {
     // ignore storage errors
   }
-  return getDefaultApiBaseUrl();
+  return defaultUrl;
 }
 
 export function saveApiBaseUrl(url: string): string {

@@ -14,8 +14,8 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({ apiBaseUrl, jobs, on
     <div className="alert-banner is-info" role="note">
       <Clock size={17} color="#FFB020" style={{ flexShrink: 0, marginTop: 2 }} />
       <span>
-        <strong>Servidores separados:</strong> o download pode demorar um pouco para começar (até
-        ~45s quando o servidor está acordando). Assim que concluir, toque em{' '}
+        <strong>Servidores separados:</strong> o download pode demorar alguns segundos para começar
+        enquanto o servidor prepara o arquivo. Assim que concluir, toque em{' '}
         <strong>Salvar no iPhone</strong>.
       </span>
     </div>

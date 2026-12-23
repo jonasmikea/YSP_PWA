@@ -69,7 +69,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             className="field-input"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="https://ysp-pwa-api.onrender.com"
+            placeholder="https://ysp-api.ccansti.dpdns.org"
           />
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="submit" className="btn btn-primary btn-sm" style={{ flex: 1 }}>

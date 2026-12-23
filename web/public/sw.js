@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ysp-pwa-shell-v1.0.0';
+const CACHE_NAME = 'ysp-pwa-shell-v1.0.1';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

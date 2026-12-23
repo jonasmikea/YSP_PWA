@@ -38,7 +38,7 @@ jobs:
         working-directory: web
         env:
           VITE_BASE_PATH: /YSP_PWA/
-          VITE_API_BASE_URL: ${{ vars.YSP_API_BASE_URL || 'https://ysp-pwa-api.onrender.com' }}
+          VITE_API_BASE_URL: ${{ vars.YSP_API_BASE_URL || 'https://ysp-api.ccansti.dpdns.org' }}
         run: npm run build
 
       - name: Upload Pages artifact

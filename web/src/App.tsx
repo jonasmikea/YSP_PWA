@@ -295,8 +295,8 @@ export const App: React.FC = () => {
             <div className="alert-banner is-info" role="note">
               <Clock size={17} color="#FFB020" style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                <strong>Aviso (iPhone / Web):</strong> o download pode demorar um pouco para começar
-                (até ~45s no primeiro pedido), pois o site e o servidor de conversão rodam em{' '}
+                <strong>Aviso (iPhone / Web):</strong> o download pode demorar alguns segundos para
+                começar, pois o site e o servidor de conversão rodam em{' '}
                 <strong>servidores separados</strong>.
               </span>
             </div>

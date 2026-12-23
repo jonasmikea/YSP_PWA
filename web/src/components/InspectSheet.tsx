@@ -174,7 +174,7 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
                 Extraindo formatos e qualidade no servidor YSP.
               </span>
               <span className="section-sub" style={{ fontSize: '0.78rem', maxWidth: 320 }}>
-                Como o app e o servidor de download são separados, o primeiro pedido pode levar até ~45 segundos para acordar o servidor.
+                Como o app e o servidor de download são separados, a análise e o início do download podem levar alguns segundos.
               </span>
             </div>
           )}
