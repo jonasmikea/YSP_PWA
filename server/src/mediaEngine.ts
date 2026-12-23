@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   ExtractedMediaInfo,
@@ -38,6 +39,51 @@ export class MediaEngine {
     ytDlpVersion: string;
     ffmpegAvailable: boolean;
   }> | null = null;
+  private resolvedCookiesFile: string | null | undefined = undefined;
+
+  resolveCookiesFile(): string | null {
+    if (this.resolvedCookiesFile !== undefined) return this.resolvedCookiesFile;
+
+    const candidates = [
+      process.env.YTDLP_COOKIES_FILE?.trim(),
+      '/etc/secrets/cookies.txt',
+      path.resolve(process.cwd(), 'cookies.txt')
+    ].filter((p): p is string => Boolean(p));
+
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) {
+          this.resolvedCookiesFile = candidate;
+          return candidate;
+        }
+      } catch {
+        // ignore unreadable candidate
+      }
+    }
+
+    const b64 = process.env.YTDLP_COOKIES_B64?.trim();
+    if (b64) {
+      try {
+        const decoded = Buffer.from(b64, 'base64').toString('utf-8');
+        if (decoded.trim().length > 0) {
+          const tempPath = path.join(os.tmpdir(), 'ysp-pwa-cookies.txt');
+          fs.writeFileSync(tempPath, decoded, { encoding: 'utf-8', mode: 0o600 });
+          this.resolvedCookiesFile = tempPath;
+          return tempPath;
+        }
+      } catch {
+        // ignore invalid base64
+      }
+    }
+
+    this.resolvedCookiesFile = null;
+    return null;
+  }
+
+  private getCookiesArgs(): string[] {
+    const file = this.resolveCookiesFile();
+    return file ? ['--cookies', file] : [];
+  }
 
   resolveBinary(kind: 'yt-dlp' | 'ffmpeg'): Promise<string | null> {
     const envVar = kind === 'yt-dlp' ? process.env.YTDLP_BIN : process.env.FFMPEG_BIN;
@@ -202,6 +248,7 @@ export class MediaEngine {
         '--dump-json',
         '--no-warnings',
         '--skip-download',
+        ...this.getCookiesArgs(),
         '--',
         `ytsearch${safeLimit}:${cleanQuery}`
       ],
@@ -296,7 +343,13 @@ export class MediaEngine {
   private async extractMediaInfoInternal(url: string): Promise<ExtractedMediaInfo> {
     const safeUrl = assertHttpUrl(url);
     const binary = await this.requireYtDlp();
-    const baseArgs = ['--no-playlist', '--dump-single-json', '--no-warnings', '--skip-download'];
+    const baseArgs = [
+      '--no-playlist',
+      '--dump-single-json',
+      '--no-warnings',
+      '--skip-download',
+      ...this.getCookiesArgs()
+    ];
     let res = await this.runCommand(binary, [...baseArgs, '--', safeUrl], 60_000);
 
     if (res.code !== 0 || !res.stdout.trim()) {
@@ -383,6 +436,7 @@ export class MediaEngine {
         '--no-warnings',
         '--skip-download',
         '--ignore-errors',
+        ...this.getCookiesArgs(),
         '--',
         canonical
       ],
@@ -468,6 +522,8 @@ export class MediaEngine {
     if (params.ffmpegPath) {
       args.push('--ffmpeg-location', params.ffmpegPath);
     }
+
+    args.push(...this.getCookiesArgs());
 
     if (params.option.mediaType === 'AUDIO') {
       args.push(

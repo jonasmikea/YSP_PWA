@@ -262,6 +262,9 @@ export const FormatUtils = {
 
 export function extractCleanError(raw?: string | null): string {
   if (!raw || !raw.trim()) return 'Falha ao processar a mídia.';
+  if (/sign in to confirm you.?re not a bot/i.test(raw)) {
+    return 'O YouTube solicitou autenticação neste servidor de nuvem. Configure o arquivo cookies.txt (Secret File) no Render ou use o servidor no PC (INICIAR-SERVIDOR-PC.bat) com IP residencial.';
+  }
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.trim())

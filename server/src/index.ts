@@ -139,6 +139,7 @@ app.get('/api/health', (_req, res) => {
     ok: health.ytDlpAvailable,
     version: '1.0.0',
     ...health,
+    cookiesConfigured: Boolean(engine.resolveCookiesFile()),
     limits: {
       maxConcurrentJobs: jobManager.maxConcurrentJobs,
       maxPlaylistItems: jobManager.maxPlaylistItems,
