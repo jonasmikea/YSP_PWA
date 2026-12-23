@@ -173,6 +173,9 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
               <span className="section-sub">
                 Extraindo formatos e qualidade no servidor YSP.
               </span>
+              <span className="section-sub" style={{ fontSize: '0.78rem', maxWidth: 320 }}>
+                Como o app e o servidor de download são separados, o primeiro pedido pode levar até ~45 segundos para acordar o servidor.
+              </span>
             </div>
           )}
 
@@ -329,14 +332,21 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
               )}
 
               {selectedSingleOption && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-block"
-                  onClick={() => onDownloadSingle(state.data as ExtractedMediaInfo, selectedSingleOption)}
-                >
-                  <Download size={18} />
-                  Baixar {selectedSingleOption.label}
-                </button>
+                <>
+                  <div className="alert-banner is-info" style={{ fontSize: '0.78rem', padding: '10px 12px' }}>
+                    <span>
+                      O download pode demorar alguns segundos para começar, pois os servidores são separados.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-block"
+                    onClick={() => onDownloadSingle(state.data as ExtractedMediaInfo, selectedSingleOption)}
+                  >
+                    <Download size={18} />
+                    Baixar {selectedSingleOption.label}
+                  </button>
+                </>
               )}
             </>
           )}

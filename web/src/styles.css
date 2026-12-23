@@ -316,6 +316,18 @@ body,
   color: #fde68a;
 }
 
+.alert-banner.is-info {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-2);
+  justify-content: flex-start;
+  line-height: 1.45;
+}
+
+.alert-banner.is-info strong {
+  color: var(--ink);
+}
+
 .result-list {
   display: flex;
   flex-direction: column;

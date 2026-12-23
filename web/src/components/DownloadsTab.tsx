@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, CheckCircle2, Download, FolderArchive, Loader2, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Download, FolderArchive, Loader2, Trash2 } from 'lucide-react';
 import type { DownloadJobPublic } from '../types';
 import { formatBytes, yspApi } from '../api';
 
@@ -10,23 +10,38 @@ interface DownloadsTabProps {
 }
 
 export const DownloadsTab: React.FC<DownloadsTabProps> = ({ apiBaseUrl, jobs, onRemoveJob }) => {
+  const separateServersNotice = (
+    <div className="alert-banner is-info" role="note">
+      <Clock size={17} color="#FFB020" style={{ flexShrink: 0, marginTop: 2 }} />
+      <span>
+        <strong>Servidores separados:</strong> o download pode demorar um pouco para começar (até
+        ~45s quando o servidor está acordando). Assim que concluir, toque em{' '}
+        <strong>Salvar no iPhone</strong>.
+      </span>
+    </div>
+  );
+
   if (jobs.length === 0) {
     return (
-      <div className="card" style={{ textAlign: 'center', padding: '36px 20px' }}>
-        <Download size={36} color="#9898A6" style={{ marginBottom: 8 }} />
-        <h2 className="section-title" style={{ fontSize: '1.1rem' }}>
-          Nenhum download ainda
-        </h2>
-        <p className="section-sub">
-          Cole um link do YouTube, Spotify, TikTok ou Instagram na aba Início. O servidor processa o
-          arquivo mesmo se você bloquear o iPhone, depois é só tocar em <strong>Salvar no iPhone</strong>.
-        </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {separateServersNotice}
+        <div className="card" style={{ textAlign: 'center', padding: '36px 20px' }}>
+          <Download size={36} color="#9898A6" style={{ marginBottom: 8 }} />
+          <h2 className="section-title" style={{ fontSize: '1.1rem' }}>
+            Nenhum download ainda
+          </h2>
+          <p className="section-sub">
+            Cole um link do YouTube, Spotify, TikTok ou Instagram na aba Início. O servidor processa o
+            arquivo mesmo se você bloquear o iPhone, depois é só tocar em <strong>Salvar no iPhone</strong>.
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {separateServersNotice}
       {jobs.map((job) => {
         const pct = Math.round((job.progress || 0) * 100);
         const mainDownloadUrl =

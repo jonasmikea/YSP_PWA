@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ClipboardPaste,
+  Clock,
   Download,
   Home,
   Link as LinkIcon,
@@ -245,7 +246,13 @@ export const App: React.FC = () => {
           title="Configurar servidor YSP"
         >
           <span className={`status-dot ${health?.ok ? 'online' : 'offline'}`} />
-          <span>{health?.ok ? 'Servidor OK' : 'Configurar API'}</span>
+          <span>
+            {health?.ok
+              ? 'Servidor OK'
+              : checkingHealth && apiBaseUrl
+                ? 'Acordando...'
+                : 'Configurar API'}
+          </span>
         </button>
       </header>
 
@@ -268,9 +275,11 @@ export const App: React.FC = () => {
             {!health?.ok && (
               <div className="alert-banner is-amber">
                 <span>
-                  {apiBaseUrl
-                    ? 'Servidor YSP offline ou iniciando. Verifique a URL em Ajustes.'
-                    : 'Conecte seu servidor YSP (Render/Docker ou PC) na aba Ajustes para começar.'}
+                  {checkingHealth && apiBaseUrl
+                    ? 'Acordando o servidor de download separado... isso pode levar até ~45 segundos na primeira vez.'
+                    : apiBaseUrl
+                      ? 'Servidor YSP iniciando ou offline. Como os servidores são separados, tente novamente em alguns segundos ou verifique em Ajustes.'
+                      : 'Conecte o endereço do servidor YSP (Render grátis ou PC) na aba Ajustes para começar.'}
                 </span>
                 <button
                   type="button"
@@ -282,6 +291,15 @@ export const App: React.FC = () => {
                 </button>
               </div>
             )}
+
+            <div className="alert-banner is-info" role="note">
+              <Clock size={17} color="#FFB020" style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>
+                <strong>Aviso (iPhone / Web):</strong> o download pode demorar um pouco para começar
+                (até ~45s no primeiro pedido), pois o site e o servidor de conversão rodam em{' '}
+                <strong>servidores separados</strong>.
+              </span>
+            </div>
 
             <form onSubmit={(e) => void handleSubmit(e)}>
               <div className="search-box">
@@ -348,7 +366,9 @@ export const App: React.FC = () => {
             {searching && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 0' }}>
                 <Loader2 size={20} className="spin" color="#FF3B5C" />
-                <span className="section-sub">Buscando no YouTube...</span>
+                <span className="section-sub">
+                  Buscando no YouTube... (pode levar alguns segundos se o servidor separado estiver acordando)
+                </span>
               </div>
             )}
 
