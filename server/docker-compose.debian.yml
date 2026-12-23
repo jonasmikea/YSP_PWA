@@ -1,0 +1,40 @@
+services:
+  ysp-pwa-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ysp_pwa_api
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      NODE_ENV: production
+      PORT: "8787"
+      ALLOWED_ORIGINS: "https://jonasmikea.github.io,http://localhost:5173,http://127.0.0.1:5173"
+      MAX_CONCURRENT_JOBS: "2"
+      MAX_PLAYLIST_ITEMS: "25"
+      JOB_TTL_MINUTES: "15"
+      INSPECT_RPM: "25"
+      JOBS_PER_10M: "10"
+    mem_limit: 512m
+    cpus: "1.0"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - rede_ysp_pwa
+      - painel-nsti_rede_nsti
+
+networks:
+  rede_ysp_pwa:
+    driver: bridge
+  painel-nsti_rede_nsti:
+    external: true
