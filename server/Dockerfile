@@ -9,11 +9,10 @@ RUN npm run build
 FROM node:22-slim
 WORKDIR /app
 
-# Install FFmpeg, Python3 and latest standalone yt-dlp with curl_cffi support
+# Install FFmpeg and native Python yt-dlp + curl-cffi (fast startup & low RAM on Render Free)
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg python3 curl ca-certificates && \
-    curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o /usr/local/bin/yt-dlp && \
-    chmod a+rx /usr/local/bin/yt-dlp && \
+    apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates && \
+    pip3 install --no-cache-dir --break-system-packages yt-dlp curl-cffi && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production

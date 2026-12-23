@@ -28,6 +28,17 @@ const PROGRESS_REGEX =
   /\[download\]\s+(\d+(?:\.\d+)?)%(?:\s+of\s+\S+)?(?:\s+at\s+\S+)?(?:\s+ETA\s+(\S+))?/i;
 
 export class MediaEngine {
+  private cachedHealth: {
+    ytDlpAvailable: boolean;
+    ytDlpVersion: string;
+    ffmpegAvailable: boolean;
+  } | null = null;
+  private healthPromise: Promise<{
+    ytDlpAvailable: boolean;
+    ytDlpVersion: string;
+    ffmpegAvailable: boolean;
+  }> | null = null;
+
   resolveBinary(kind: 'yt-dlp' | 'ffmpeg'): Promise<string | null> {
     const envVar = kind === 'yt-dlp' ? process.env.YTDLP_BIN : process.env.FFMPEG_BIN;
     if (envVar && fs.existsSync(envVar)) return Promise.resolve(envVar);
@@ -54,7 +65,46 @@ export class MediaEngine {
     });
   }
 
+  warmHealthCache(): void {
+    if (!this.healthPromise) {
+      this.healthPromise = this.computeHealthInfo()
+        .then((info) => {
+          this.cachedHealth = info;
+          return info;
+        })
+        .finally(() => {
+          this.healthPromise = null;
+        });
+    }
+  }
+
+  getCachedHealthInfo(): {
+    ytDlpAvailable: boolean;
+    ytDlpVersion: string;
+    ffmpegAvailable: boolean;
+  } {
+    if (!this.cachedHealth) {
+      this.warmHealthCache();
+      return {
+        ytDlpAvailable: true,
+        ytDlpVersion: 'Iniciando...',
+        ffmpegAvailable: true
+      };
+    }
+    return this.cachedHealth;
+  }
+
   async getHealthInfo(): Promise<{
+    ytDlpAvailable: boolean;
+    ytDlpVersion: string;
+    ffmpegAvailable: boolean;
+  }> {
+    if (this.cachedHealth) return this.cachedHealth;
+    this.warmHealthCache();
+    return this.healthPromise ?? this.computeHealthInfo();
+  }
+
+  private async computeHealthInfo(): Promise<{
     ytDlpAvailable: boolean;
     ytDlpVersion: string;
     ffmpegAvailable: boolean;
@@ -66,7 +116,7 @@ export class MediaEngine {
     let ytVersion = 'Não encontrado';
     let ytOk = false;
     if (ytBin) {
-      const res = await this.runCommand(ytBin, ['--version'], 10_000).catch(() => ({
+      const res = await this.runCommand(ytBin, ['--version'], 15_000).catch(() => ({
         stdout: '',
         stderr: '',
         code: 1
@@ -78,14 +128,16 @@ export class MediaEngine {
     }
     let ffOk = false;
     if (ffBin) {
-      const res = await this.runCommand(ffBin, ['-version'], 10_000).catch(() => ({
+      const res = await this.runCommand(ffBin, ['-version'], 15_000).catch(() => ({
         stdout: '',
         stderr: '',
         code: 1
       }));
       ffOk = res.code === 0;
     }
-    return { ytDlpAvailable: ytOk, ytDlpVersion: ytVersion, ffmpegAvailable: ffOk };
+    const info = { ytDlpAvailable: ytOk, ytDlpVersion: ytVersion, ffmpegAvailable: ffOk };
+    this.cachedHealth = info;
+    return info;
   }
 
   static shouldRetryWithImpersonate(url: string, errorText: string): boolean {

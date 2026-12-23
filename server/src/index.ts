@@ -34,6 +34,7 @@ app.use(
 );
 
 const engine = new MediaEngine();
+engine.warmHealthCache();
 const jobManager = new JobManager(engine);
 
 const inspectLimiter = new SlidingWindowRateLimiter(
@@ -128,9 +129,13 @@ function streamFileWithRange(
   fs.createReadStream(filePath).pipe(res);
 }
 
-app.get('/api/health', async (_req, res) => {
-  const health = await engine.getHealthInfo();
-  res.json({
+app.get('/healthz', (_req, res) => {
+  res.status(200).json({ ok: true });
+});
+
+app.get('/api/health', (_req, res) => {
+  const health = engine.getCachedHealthInfo();
+  res.status(200).json({
     ok: health.ytDlpAvailable,
     version: '1.0.0',
     ...health,
@@ -243,7 +248,7 @@ app.delete('/api/jobs/:id', (req, res) => {
   res.json({ deleted });
 });
 
-app.listen(PORT, () => {
-  console.log(`[YSP PWA Server v1.0.0] Rodando em http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[YSP PWA Server v1.0.0] Rodando em http://0.0.0.0:${PORT}`);
   console.log(`[YSP PWA Server] Origens CORS permitidas: ${ALLOWED_ORIGINS.join(', ')}`);
 });
