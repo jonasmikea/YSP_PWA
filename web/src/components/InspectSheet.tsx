@@ -30,6 +30,7 @@ interface InspectSheetProps {
   maxPlaylistItems: number;
   onClose: () => void;
   onRetry: (url: string) => void;
+  onStreamPreview: (info: ExtractedMediaInfo, mode: 'audio' | 'video') => void;
   onDownloadSingle: (info: ExtractedMediaInfo, option: FormatOption) => void;
   onDownloadPlaylist: (
     playlist: ExtractedPlaylistInfo,
@@ -86,15 +87,14 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
   maxPlaylistItems,
   onClose,
   onRetry,
+  onStreamPreview,
   onDownloadSingle,
   onDownloadPlaylist
 }) => {
   const [selectedOptionId, setSelectedOptionId] = useState<string>('');
-  const [streamMode, setStreamMode] = useState<'none' | 'video' | 'audio'>('none');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    setStreamMode('none');
     if (state.kind !== 'ready') return;
     if (state.data.kind === 'single') {
       const preferAudio = state.data.extractor.toLowerCase().includes('spotify');
@@ -111,23 +111,6 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
       );
     }
   }, [state, maxPlaylistItems]);
-
-  // Configure iOS Lock Screen Media Session metadata while streaming
-  useEffect(() => {
-    if (state.kind !== 'ready' || state.data.kind !== 'single' || streamMode === 'none') return;
-    if (!('mediaSession' in navigator)) return;
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: state.data.title,
-        artist: state.data.uploader,
-        artwork: state.data.thumbnailUrl
-          ? [{ src: state.data.thumbnailUrl, sizes: '512x512', type: 'image/jpeg' }]
-          : []
-      });
-    } catch {
-      // ignore MediaSession unsupported errors
-    }
-  }, [state, streamMode]);
 
   const selectedSingleOption = useMemo(() => {
     if (state.kind !== 'ready' || state.data.kind !== 'single') return null;
@@ -214,51 +197,33 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
                 </div>
               </div>
 
-              {/* Inline Streaming Preview */}
-              {(state.data.directVideoStreamUrl || state.data.directAudioStreamUrl) && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {state.data.directVideoStreamUrl && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ flex: 1 }}
-                        onClick={() => setStreamMode(streamMode === 'video' ? 'none' : 'video')}
-                      >
-                        <Play size={15} />
-                        {streamMode === 'video' ? 'Ocultar vídeo' : 'Prévia vídeo'}
-                      </button>
-                    )}
-                    {state.data.directAudioStreamUrl && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ flex: 1 }}
-                        onClick={() => setStreamMode(streamMode === 'audio' ? 'none' : 'audio')}
-                      >
-                        <Headphones size={15} />
-                        {streamMode === 'audio' ? 'Parar áudio' : 'Ouvir prévia'}
-                      </button>
-                    )}
-                  </div>
-
-                  {streamMode === 'video' && state.data.directVideoStreamUrl && (
-                    <video
-                      className="stream-player"
-                      src={state.data.directVideoStreamUrl}
-                      poster={state.data.thumbnailUrl}
-                      controls
-                      playsInline
-                      autoPlay
-                    />
+              {/* Stream directly in Global Persistent Player */}
+              {(state.data.streamVideoToken ||
+                state.data.streamAudioToken ||
+                state.data.directVideoStreamUrl ||
+                state.data.directAudioStreamUrl) && (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {(state.data.streamAudioToken || state.data.directAudioStreamUrl) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() => onStreamPreview(state.data as ExtractedMediaInfo, 'audio')}
+                    >
+                      <Headphones size={15} />
+                      Ouvir no Player
+                    </button>
                   )}
-                  {streamMode === 'audio' && state.data.directAudioStreamUrl && (
-                    <audio
-                      style={{ width: '100%' }}
-                      src={state.data.directAudioStreamUrl}
-                      controls
-                      autoPlay
-                    />
+                  {(state.data.streamVideoToken || state.data.directVideoStreamUrl) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() => onStreamPreview(state.data as ExtractedMediaInfo, 'video')}
+                    >
+                      <Play size={15} />
+                      Assistir Streaming
+                    </button>
                   )}
                 </div>
               )}

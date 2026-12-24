@@ -6,6 +6,11 @@ import {
   formatDuration,
   normalizeApiBaseUrl
 } from '../src/api';
+import {
+  cycleRepeatMode,
+  pickNextTrackIndex,
+  pickPreviousTrackIndex
+} from '../src/player/playerUtils';
 
 describe('YSP PWA web utilities', () => {
   it('normalizes user-provided API base URLs safely', () => {
@@ -33,5 +38,59 @@ describe('YSP PWA web utilities', () => {
     expect(formatDuration(0)).toBe('--:--');
     expect(formatBytes(512_000)).toBe('500 KB');
     expect(formatBytes(5_242_880)).toBe('5.0 MB');
+  });
+
+  it('handles player queue navigation, shuffle and repeat modes cleanly', () => {
+    expect(cycleRepeatMode('off')).toBe('all');
+    expect(cycleRepeatMode('all')).toBe('one');
+    expect(cycleRepeatMode('one')).toBe('off');
+
+    expect(
+      pickNextTrackIndex({
+        currentIndex: 2,
+        queueLength: 3,
+        shuffle: false,
+        repeat: 'off',
+        autoAdvance: true
+      })
+    ).toBeNull();
+
+    expect(
+      pickNextTrackIndex({
+        currentIndex: 2,
+        queueLength: 3,
+        shuffle: false,
+        repeat: 'all',
+        autoAdvance: true
+      })
+    ).toBe(0);
+
+    expect(
+      pickNextTrackIndex({
+        currentIndex: 1,
+        queueLength: 3,
+        shuffle: false,
+        repeat: 'one',
+        autoAdvance: true
+      })
+    ).toBe(1);
+
+    expect(
+      pickPreviousTrackIndex({
+        currentIndex: 1,
+        queueLength: 3,
+        currentTimeSec: 12,
+        repeat: 'off'
+      })
+    ).toEqual({ action: 'restart' });
+
+    expect(
+      pickPreviousTrackIndex({
+        currentIndex: 1,
+        queueLength: 3,
+        currentTimeSec: 1,
+        repeat: 'off'
+      })
+    ).toEqual({ action: 'goto', index: 0 });
   });
 });

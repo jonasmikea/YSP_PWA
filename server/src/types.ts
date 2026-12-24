@@ -25,6 +25,8 @@ export interface ExtractedMediaInfo {
   directVideoStreamUrl?: string;
   directVideoHasAudio?: boolean;
   directAudioStreamUrl?: string;
+  streamVideoToken?: string;
+  streamAudioToken?: string;
   videoOptions: FormatOption[];
   audioOptions: FormatOption[];
 }

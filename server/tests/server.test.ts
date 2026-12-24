@@ -3,6 +3,7 @@ import { FormatMapper, FormatUtils, UrlDetector, assertHttpUrl } from '../src/ur
 import { SpotifyResolver } from '../src/spotifyResolver.js';
 import { SlidingWindowRateLimiter } from '../src/rateLimit.js';
 import { MediaEngine } from '../src/mediaEngine.js';
+import { StreamRegistry } from '../src/streamRegistry.js';
 
 describe('YSP PWA Server — Security, Spotify & Format utilities', () => {
   it('blocks CWE-88 argument injection and appends -- before URLs', () => {
@@ -85,5 +86,14 @@ describe('YSP PWA Server — Security, Spotify & Format utilities', () => {
     expect(limiter.check('1.2.3.4', 12_000).allowed).toBe(true);
 
     expect(FormatUtils.sanitizeFilename('../../etc/passwd?.mp3')).toBe('etc passwd .mp3');
+  });
+
+  it('registers opaque stream tokens and expires stale streams without SSRF', () => {
+    const registry = new StreamRegistry(5_000);
+    const token = registry.register('https://cdn.example.com/audio.m4a', 'audio/mp4', 'Track', 1_000);
+    expect(token.length).toBeGreaterThanOrEqual(16);
+    expect(registry.resolve(token, 2_000)?.upstreamUrl).toBe('https://cdn.example.com/audio.m4a');
+    expect(registry.resolve('unknown-token', 2_000)).toBeNull();
+    expect(registry.resolve(token, 7_000)).toBeNull();
   });
 });

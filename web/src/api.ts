@@ -7,7 +7,7 @@ import type {
   ServerHealth
 } from './types';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.1.0';
 const STORAGE_API_KEY = 'ysp_pwa_api_base_url';
 const URL_REGEX = /https?:\/\/[^\s<>"]+/i;
 
@@ -189,11 +189,36 @@ export const yspApi = {
     return apiFetch<DownloadJobPublic>(baseUrl, `/api/jobs/${encodeURIComponent(jobId)}`);
   },
 
-  buildJobFileUrl(baseUrl: string, jobId: string, token: string, trackIndex?: number): string {
+  buildJobFileUrl(
+    baseUrl: string,
+    jobId: string,
+    token: string,
+    trackIndex?: number,
+    inline = false
+  ): string {
     const suffix =
       typeof trackIndex === 'number'
         ? `/api/jobs/${encodeURIComponent(jobId)}/tracks/${trackIndex}/file`
         : `/api/jobs/${encodeURIComponent(jobId)}/file`;
-    return `${baseUrl}${suffix}?token=${encodeURIComponent(token)}`;
+    const inlineParam = inline ? '&inline=1' : '';
+    return `${baseUrl}${suffix}?token=${encodeURIComponent(token)}${inlineParam}`;
+  },
+
+  buildStreamUrl(baseUrl: string, streamToken: string): string {
+    return `${baseUrl}/api/stream/${encodeURIComponent(streamToken)}`;
+  },
+
+  async fetchJobFileBlob(
+    baseUrl: string,
+    jobId: string,
+    token: string,
+    trackIndex?: number
+  ): Promise<Blob> {
+    const url = this.buildJobFileUrl(baseUrl, jobId, token, trackIndex, true);
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      throw new Error(`Falha ao baixar mídia do servidor (HTTP ${resp.status}).`);
+    }
+    return resp.blob();
   }
 };

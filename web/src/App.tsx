@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ClipboardPaste,
   Clock,
   Download,
   Home,
+  Library,
   Link as LinkIcon,
   Loader2,
   Search,
@@ -15,7 +16,11 @@ import type {
   ExtractedMediaInfo,
   ExtractedPlaylistInfo,
   FormatOption,
+  LibraryMediaItem,
+  LibraryPlaylist,
+  PlayableTrack,
   PlaylistEntryItem,
+  RepeatMode,
   SearchResultItem,
   ServerHealth
 } from './types';
@@ -31,10 +36,19 @@ import {
   yspApi
 } from './api';
 import { InspectSheet, type InspectSheetState } from './components/InspectSheet';
-import { DownloadsTab } from './components/DownloadsTab';
+import { DownloadsTab, type JobAutoSaveState } from './components/DownloadsTab';
+import { LibraryTab, mediaItemToPlayable } from './components/LibraryTab';
+import { PlayerOverlay } from './components/PlayerOverlay';
 import { SettingsTab } from './components/SettingsTab';
+import {
+  createLibraryId,
+  exportBlobToSmartphone,
+  inferMimeTypeFromName,
+  libraryDb,
+  triggerDeviceBlobDownload
+} from './storage/libraryDb';
 
-type TabId = 'home' | 'downloads' | 'settings';
+type TabId = 'home' | 'downloads' | 'library' | 'settings';
 
 const SUPPORTED_PLATFORMS = [
   { name: 'YouTube', color: '#FF0033' },
@@ -58,12 +72,41 @@ export const App: React.FC = () => {
 
   const [sheet, setSheet] = useState<InspectSheetState>({ kind: 'hidden' });
   const [jobs, setJobs] = useState<DownloadJobPublic[]>([]);
+  const [autoSaveByJob, setAutoSaveByJob] = useState<Record<string, JobAutoSaveState>>({});
+  const autoSaveStartedRef = useRef<Set<string>>(new Set());
+
+  // Offline Library state
+  const [libraryItems, setLibraryItems] = useState<LibraryMediaItem[]>([]);
+  const [playlists, setPlaylists] = useState<LibraryPlaylist[]>([]);
+
+  // Global Persistent Player state
+  const [playerQueue, setPlayerQueue] = useState<PlayableTrack[]>([]);
+  const [playerIndex, setPlayerIndex] = useState<number>(-1);
+  const [playerShuffle, setPlayerShuffle] = useState(false);
+  const [playerRepeat, setPlayerRepeat] = useState<RepeatMode>('off');
+  const [playerExpanded, setPlayerExpanded] = useState(false);
+  const [playerIsPlaying, setPlayerIsPlaying] = useState(false);
+
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3600);
   }, []);
+
+  const reloadLibrary = useCallback(async () => {
+    try {
+      const [media, pls] = await Promise.all([libraryDb.listMedia(), libraryDb.listPlaylists()]);
+      setLibraryItems(media);
+      setPlaylists(pls);
+    } catch {
+      // ignore IndexedDB unavailable in private browsing
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadLibrary();
+  }, [reloadLibrary]);
 
   const refreshHealth = useCallback(
     async (targetUrl = apiBaseUrl) => {
@@ -139,6 +182,371 @@ export const App: React.FC = () => {
 
     return () => window.clearInterval(timer);
   }, [jobs, apiBaseUrl]);
+
+  // Dual Auto-Save: automatically save EVERY completed download into Offline Library (IndexedDB)
+  // AND trigger local file download to the smartphone without prompting!
+  useEffect(() => {
+    if (!apiBaseUrl) return;
+
+    for (const job of jobs) {
+      if (job.mode === 'single' && job.status === 'READY') {
+        const key = `single:${job.id}`;
+        if (autoSaveStartedRef.current.has(key)) continue;
+        autoSaveStartedRef.current.add(key);
+
+        setAutoSaveByJob((prev) => ({
+          ...prev,
+          [job.id]: { status: 'saving' }
+        }));
+
+        void (async () => {
+          try {
+            const blob = await yspApi.fetchJobFileBlob(apiBaseUrl, job.id, job.downloadToken);
+            const fileName =
+              job.fileName || `${job.title}.${job.mediaType === 'VIDEO' ? 'mp4' : 'mp3'}`;
+            const mimeType = blob.type || inferMimeTypeFromName(fileName, job.mediaType);
+            const typedBlob = blob.type ? blob : new Blob([blob], { type: mimeType });
+            const item: LibraryMediaItem = {
+              id: createLibraryId('media'),
+              title: job.title,
+              artist: job.artist || 'YSP',
+              mediaType: job.mediaType,
+              fileName,
+              mimeType,
+              fileSizeBytes: typedBlob.size || job.fileSizeBytes || 0,
+              durationSec: 0,
+              thumbnailUrl: job.thumbnailUrl,
+              formatLabel: job.formatLabel,
+              sourceJobId: job.id,
+              createdAt: Date.now()
+            };
+
+            await libraryDb.saveMedia(item, typedBlob);
+            await reloadLibrary();
+
+            setAutoSaveByJob((prev) => ({
+              ...prev,
+              [job.id]: { status: 'saved', libraryId: item.id }
+            }));
+
+            // Also trigger automatic local save to smartphone/device
+            triggerDeviceBlobDownload(typedBlob, fileName);
+            showToast(
+              isIosSafari()
+                ? `"${job.title}" salvo na Biblioteca Offline! Toque em "Salvar no celular" para gravar em Arquivos.`
+                : `"${job.title}" salvo na Biblioteca Offline e no aparelho!`
+            );
+          } catch (err) {
+            setAutoSaveByJob((prev) => ({
+              ...prev,
+              [job.id]: {
+                status: 'error',
+                error: err instanceof Error ? err.message : 'Erro ao salvar offline.'
+              }
+            }));
+          }
+        })();
+      }
+
+      if (job.mode === 'playlist' && job.status === 'READY') {
+        const key = `playlist:${job.id}`;
+        if (autoSaveStartedRef.current.has(key)) continue;
+        autoSaveStartedRef.current.add(key);
+
+        setAutoSaveByJob((prev) => ({
+          ...prev,
+          [job.id]: { status: 'saving', savedTrackIds: {} }
+        }));
+
+        void (async () => {
+          const savedTrackIds: Record<number, string> = {};
+          const savedOrderedIds: string[] = [];
+          try {
+            const completedTracks = job.tracks.filter((t) => t.status === 'COMPLETED');
+            for (const tr of completedTracks) {
+              try {
+                const blob = await yspApi.fetchJobFileBlob(
+                  apiBaseUrl,
+                  job.id,
+                  job.downloadToken,
+                  tr.index
+                );
+                const fileName =
+                  tr.fileName || `${tr.title}.${job.mediaType === 'VIDEO' ? 'mp4' : 'mp3'}`;
+                const mimeType = blob.type || inferMimeTypeFromName(fileName, job.mediaType);
+                const typedBlob = blob.type ? blob : new Blob([blob], { type: mimeType });
+                const item: LibraryMediaItem = {
+                  id: createLibraryId('media'),
+                  title: tr.title,
+                  artist: tr.artist || job.artist || 'Playlist',
+                  mediaType: job.mediaType,
+                  fileName,
+                  mimeType,
+                  fileSizeBytes: typedBlob.size || tr.fileSizeBytes || 0,
+                  durationSec: 0,
+                  thumbnailUrl: job.thumbnailUrl,
+                  formatLabel: job.formatLabel,
+                  sourceJobId: job.id,
+                  createdAt: Date.now()
+                };
+                await libraryDb.saveMedia(item, typedBlob);
+                savedTrackIds[tr.index] = item.id;
+                savedOrderedIds.push(item.id);
+              } catch {
+                // continue saving remaining playlist tracks
+              }
+            }
+
+            if (savedOrderedIds.length > 0) {
+              const now = Date.now();
+              await libraryDb.savePlaylist({
+                id: createLibraryId('pl'),
+                name: job.title,
+                itemIds: savedOrderedIds,
+                thumbnailUrl: job.thumbnailUrl,
+                createdAt: now,
+                updatedAt: now
+              });
+            }
+
+            await reloadLibrary();
+            setAutoSaveByJob((prev) => ({
+              ...prev,
+              [job.id]: { status: 'saved', savedTrackIds }
+            }));
+
+            // Also auto-trigger ZIP download to smartphone on desktop/Android
+            if (!isIosSafari() && job.fileName) {
+              const zipUrl = yspApi.buildJobFileUrl(apiBaseUrl, job.id, job.downloadToken);
+              const anchor = document.createElement('a');
+              anchor.href = zipUrl;
+              anchor.download = job.fileName;
+              document.body.appendChild(anchor);
+              anchor.click();
+              document.body.removeChild(anchor);
+            }
+
+            showToast(
+              `Playlist "${job.title}" (${savedOrderedIds.length} faixas) salva na Biblioteca Offline!`
+            );
+          } catch (err) {
+            setAutoSaveByJob((prev) => ({
+              ...prev,
+              [job.id]: {
+                status: 'error',
+                savedTrackIds,
+                error: err instanceof Error ? err.message : 'Erro ao salvar playlist.'
+              }
+            }));
+          }
+        })();
+      }
+    }
+  }, [jobs, apiBaseUrl, reloadLibrary, showToast]);
+
+  const handlePlayTracks = useCallback(
+    (tracks: PlayableTrack[], startIndex = 0, shuffle = false, expandNow = false) => {
+      if (tracks.length === 0) return;
+      const chosenIndex = shuffle
+        ? Math.floor(Math.random() * tracks.length)
+        : Math.max(0, Math.min(tracks.length - 1, startIndex));
+      setPlayerQueue(tracks);
+      setPlayerIndex(chosenIndex);
+      setPlayerShuffle(shuffle);
+      if (expandNow || tracks[chosenIndex]?.mediaType === 'VIDEO') {
+        setPlayerExpanded(true);
+      }
+    },
+    []
+  );
+
+  const handlePlayLibraryId = useCallback(
+    (libraryId: string) => {
+      const idx = libraryItems.findIndex((it) => it.id === libraryId);
+      if (idx >= 0) {
+        handlePlayTracks(libraryItems.map(mediaItemToPlayable), idx, false, true);
+        return;
+      }
+      // Fallback: reload and play single item
+      void libraryDb.listMedia().then((fresh) => {
+        setLibraryItems(fresh);
+        const freshIdx = fresh.findIndex((it) => it.id === libraryId);
+        if (freshIdx >= 0) {
+          handlePlayTracks(fresh.map(mediaItemToPlayable), freshIdx, false, true);
+        }
+      });
+    },
+    [libraryItems, handlePlayTracks]
+  );
+
+  const handleExportLibraryItem = useCallback(
+    async (item: LibraryMediaItem, preferShare = false) => {
+      try {
+        const found = await libraryDb.getMediaBlob(item.id);
+        if (!found) {
+          showToast('Arquivo não encontrado na biblioteca.');
+          return;
+        }
+        const outcome = await exportBlobToSmartphone(
+          found.blob,
+          found.meta.fileName,
+          found.meta.title,
+          preferShare
+        );
+        if (outcome === 'downloaded') {
+          showToast(`"${found.meta.title}" enviado para os arquivos do celular!`);
+        }
+      } catch {
+        showToast('Não foi possível exportar o arquivo.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleExportLibraryId = useCallback(
+    (libraryId: string) => {
+      const item = libraryItems.find((i) => i.id === libraryId);
+      if (item) {
+        void handleExportLibraryItem(item, false);
+      } else {
+        void libraryDb.getMediaBlob(libraryId).then((found) => {
+          if (found) {
+            void exportBlobToSmartphone(
+              found.blob,
+              found.meta.fileName,
+              found.meta.title,
+              false
+            );
+          }
+        });
+      }
+    },
+    [libraryItems, handleExportLibraryItem]
+  );
+
+  const handleDeleteLibraryItem = useCallback(
+    async (itemId: string) => {
+      await libraryDb.deleteMedia(itemId);
+      await reloadLibrary();
+      showToast('Arquivo removido da Biblioteca Offline.');
+    },
+    [reloadLibrary, showToast]
+  );
+
+  const handleImportFiles = useCallback(
+    async (files: FileList) => {
+      let importedCount = 0;
+      for (const file of Array.from(files)) {
+        const isVideo =
+          file.type.startsWith('video/') || /\.(mp4|m4v|mov|webm)$/i.test(file.name);
+        const mediaType = isVideo ? 'VIDEO' : 'AUDIO';
+        const cleanTitle = file.name.replace(/\.[^.]+$/, '');
+        const mimeType = file.type || inferMimeTypeFromName(file.name, mediaType);
+        const item: LibraryMediaItem = {
+          id: createLibraryId('local'),
+          title: cleanTitle || file.name,
+          artist: 'Importado do celular',
+          mediaType,
+          fileName: file.name,
+          mimeType,
+          fileSizeBytes: file.size,
+          durationSec: 0,
+          formatLabel: mediaType === 'VIDEO' ? 'Vídeo Local' : 'Áudio Local',
+          createdAt: Date.now()
+        };
+        await libraryDb.saveMedia(item, file);
+        importedCount += 1;
+      }
+      await reloadLibrary();
+      if (importedCount > 0) {
+        showToast(`${importedCount} arquivo(s) importado(s) para a Biblioteca Offline!`);
+      }
+    },
+    [reloadLibrary, showToast]
+  );
+
+  const handleCreatePlaylist = useCallback(
+    async (name: string) => {
+      const now = Date.now();
+      await libraryDb.savePlaylist({
+        id: createLibraryId('pl'),
+        name,
+        itemIds: [],
+        createdAt: now,
+        updatedAt: now
+      });
+      await reloadLibrary();
+      showToast(`Playlist "${name}" criada!`);
+    },
+    [reloadLibrary, showToast]
+  );
+
+  const handleDeletePlaylist = useCallback(
+    async (playlistId: string) => {
+      await libraryDb.deletePlaylist(playlistId);
+      await reloadLibrary();
+      showToast('Playlist removida.');
+    },
+    [reloadLibrary, showToast]
+  );
+
+  const handleToggleTrackInPlaylist = useCallback(
+    async (playlistId: string, itemId: string) => {
+      const target = playlists.find((p) => p.id === playlistId);
+      if (!target) return;
+      const exists = target.itemIds.includes(itemId);
+      const nextIds = exists
+        ? target.itemIds.filter((id) => id !== itemId)
+        : [...target.itemIds, itemId];
+      await libraryDb.savePlaylist({
+        ...target,
+        itemIds: nextIds,
+        updatedAt: Date.now()
+      });
+      await reloadLibrary();
+      showToast(exists ? `Removido de "${target.name}"` : `Adicionado a "${target.name}"`);
+    },
+    [playlists, reloadLibrary, showToast]
+  );
+
+  const handleStreamPreview = useCallback(
+    (info: ExtractedMediaInfo, mode: 'audio' | 'video') => {
+      const streamUrl =
+        mode === 'video'
+          ? info.streamVideoToken
+            ? yspApi.buildStreamUrl(apiBaseUrl, info.streamVideoToken)
+            : info.directVideoStreamUrl
+          : info.streamAudioToken
+            ? yspApi.buildStreamUrl(apiBaseUrl, info.streamAudioToken)
+            : info.directAudioStreamUrl;
+
+      if (!streamUrl) {
+        showToast('Streaming indisponível para esta mídia. Baixe para ouvir offline.');
+        return;
+      }
+
+      setSheet({ kind: 'hidden' });
+      handlePlayTracks(
+        [
+          {
+            id: `stream_${info.sourceUrl}_${mode}`,
+            title: info.title,
+            artist: info.uploader,
+            mediaType: mode === 'video' ? 'VIDEO' : 'AUDIO',
+            thumbnailUrl: info.thumbnailUrl,
+            durationSec: info.durationSec,
+            source: 'stream',
+            streamUrl,
+            formatLabel: mode === 'video' ? 'Streaming Vídeo' : 'Streaming Áudio'
+          }
+        ],
+        0,
+        false,
+        true
+      );
+    },
+    [apiBaseUrl, handlePlayTracks, showToast]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,9 +635,11 @@ export const App: React.FC = () => {
 
   const isUrlInput = Boolean(extractFirstUrl(query));
   const showIosHint = isIosSafari() && !isStandalonePwa();
+  const hasActiveTrack = playerIndex >= 0 && playerIndex < playerQueue.length;
+  const currentTrackId = hasActiveTrack ? playerQueue[playerIndex]?.id : undefined;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${hasActiveTrack ? 'has-mini-player' : ''}`}>
       <header className="topbar">
         <div className="brand">
           <img className="brand-logo" src="./icons/icon-192.png" alt="YSP" />
@@ -250,7 +660,7 @@ export const App: React.FC = () => {
             {health?.ok
               ? 'Servidor OK'
               : checkingHealth && apiBaseUrl
-                ? 'Acordando...'
+                ? 'Conectando...'
                 : 'Configurar API'}
           </span>
         </button>
@@ -276,10 +686,10 @@ export const App: React.FC = () => {
               <div className="alert-banner is-amber">
                 <span>
                   {checkingHealth && apiBaseUrl
-                    ? 'Acordando o servidor de download separado... isso pode levar até ~45 segundos na primeira vez.'
+                    ? 'Conectando ao servidor de download separado...'
                     : apiBaseUrl
                       ? 'Servidor YSP iniciando ou offline. Como os servidores são separados, tente novamente em alguns segundos ou verifique em Ajustes.'
-                      : 'Conecte o endereço do servidor YSP (Render grátis ou PC) na aba Ajustes para começar.'}
+                      : 'Conecte o endereço do servidor YSP na aba Ajustes para começar.'}
                 </span>
                 <button
                   type="button"
@@ -297,7 +707,8 @@ export const App: React.FC = () => {
               <span>
                 <strong>Aviso (iPhone / Web):</strong> o download pode demorar alguns segundos para
                 começar, pois o site e o servidor de conversão rodam em{' '}
-                <strong>servidores separados</strong>.
+                <strong>servidores separados</strong>. Todo arquivo baixado é salvo na{' '}
+                <strong>Biblioteca Offline</strong> e disponibilizado no aparelho.
               </span>
             </div>
 
@@ -367,7 +778,7 @@ export const App: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 0' }}>
                 <Loader2 size={20} className="spin" color="#FF3B5C" />
                 <span className="section-sub">
-                  Buscando no YouTube... (pode levar alguns segundos se o servidor separado estiver acordando)
+                  Buscando no YouTube... (aguarde alguns segundos)
                 </span>
               </div>
             )}
@@ -402,7 +813,26 @@ export const App: React.FC = () => {
           <DownloadsTab
             apiBaseUrl={apiBaseUrl}
             jobs={jobs}
+            autoSaveByJob={autoSaveByJob}
             onRemoveJob={(id) => setJobs((prev) => prev.filter((j) => j.id !== id))}
+            onPlayLibraryId={handlePlayLibraryId}
+            onExportLibraryId={handleExportLibraryId}
+          />
+        )}
+
+        {activeTab === 'library' && (
+          <LibraryTab
+            items={libraryItems}
+            playlists={playlists}
+            currentTrackId={currentTrackId}
+            isPlaying={playerIsPlaying}
+            onPlayTracks={(tracks, idx, shuffle) => handlePlayTracks(tracks, idx, shuffle, false)}
+            onExportItem={(item, preferShare) => void handleExportLibraryItem(item, preferShare)}
+            onDeleteItem={(id) => void handleDeleteLibraryItem(id)}
+            onImportFiles={(files) => void handleImportFiles(files)}
+            onCreatePlaylist={(name) => void handleCreatePlaylist(name)}
+            onDeletePlaylist={(id) => void handleDeletePlaylist(id)}
+            onToggleTrackInPlaylist={(plId, itemId) => void handleToggleTrackInPlaylist(plId, itemId)}
           />
         )}
 
@@ -420,6 +850,36 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      <PlayerOverlay
+        queue={playerQueue}
+        currentIndex={playerIndex}
+        shuffle={playerShuffle}
+        repeat={playerRepeat}
+        expanded={playerExpanded}
+        onExpandChange={setPlayerExpanded}
+        onIndexChange={setPlayerIndex}
+        onShuffleChange={setPlayerShuffle}
+        onRepeatChange={setPlayerRepeat}
+        onPlayingStateChange={setPlayerIsPlaying}
+        onRemoveFromQueue={(removeIdx) => {
+          setPlayerQueue((prev) => prev.filter((_, i) => i !== removeIdx));
+          setPlayerIndex((prevIdx) => {
+            if (removeIdx < prevIdx) return prevIdx - 1;
+            if (removeIdx === prevIdx) return Math.max(0, prevIdx - 1);
+            return prevIdx;
+          });
+        }}
+        onClosePlayer={() => {
+          setPlayerQueue([]);
+          setPlayerIndex(-1);
+          setPlayerExpanded(false);
+          setPlayerIsPlaying(false);
+        }}
+        onExportTrack={(track) => {
+          if (track.libraryId) handleExportLibraryId(track.libraryId);
+        }}
+      />
 
       <nav className="bottom-nav" aria-label="Navegação principal">
         <div className="bottom-nav-inner">
@@ -444,6 +904,16 @@ export const App: React.FC = () => {
 
           <button
             type="button"
+            className={`nav-btn ${activeTab === 'library' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('library')}
+          >
+            <Library size={20} />
+            <span>Biblioteca</span>
+            {libraryItems.length > 0 && <span className="nav-count">{libraryItems.length}</span>}
+          </button>
+
+          <button
+            type="button"
             className={`nav-btn ${activeTab === 'settings' ? 'is-active' : ''}`}
             onClick={() => setActiveTab('settings')}
           >
@@ -458,6 +928,7 @@ export const App: React.FC = () => {
         maxPlaylistItems={health?.limits.maxPlaylistItems ?? 25}
         onClose={() => setSheet({ kind: 'hidden' })}
         onRetry={(url) => void inspectUrl(url)}
+        onStreamPreview={handleStreamPreview}
         onDownloadSingle={(info, opt) => void handleDownloadSingle(info, opt)}
         onDownloadPlaylist={(pl, entries, opt) => void handleDownloadPlaylist(pl, entries, opt)}
       />

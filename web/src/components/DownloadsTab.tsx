@@ -1,22 +1,49 @@
 import React from 'react';
-import { AlertCircle, CheckCircle2, Clock, Download, FolderArchive, Loader2, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Download,
+  FolderArchive,
+  Loader2,
+  Play,
+  Trash2
+} from 'lucide-react';
 import type { DownloadJobPublic } from '../types';
 import { formatBytes, yspApi } from '../api';
+
+export interface JobAutoSaveState {
+  status: 'saving' | 'saved' | 'error';
+  libraryId?: string;
+  savedTrackIds?: Record<number, string>;
+  error?: string;
+}
 
 interface DownloadsTabProps {
   apiBaseUrl: string;
   jobs: DownloadJobPublic[];
+  autoSaveByJob: Record<string, JobAutoSaveState>;
   onRemoveJob: (jobId: string) => void;
+  onPlayLibraryId: (libraryId: string) => void;
+  onExportLibraryId: (libraryId: string) => void;
 }
 
-export const DownloadsTab: React.FC<DownloadsTabProps> = ({ apiBaseUrl, jobs, onRemoveJob }) => {
+export const DownloadsTab: React.FC<DownloadsTabProps> = ({
+  apiBaseUrl,
+  jobs,
+  autoSaveByJob,
+  onRemoveJob,
+  onPlayLibraryId,
+  onExportLibraryId
+}) => {
   const separateServersNotice = (
     <div className="alert-banner is-info" role="note">
       <Clock size={17} color="#FFB020" style={{ flexShrink: 0, marginTop: 2 }} />
       <span>
-        <strong>Servidores separados:</strong> o download pode demorar alguns segundos para começar
-        enquanto o servidor prepara o arquivo. Assim que concluir, toque em{' '}
-        <strong>Salvar no iPhone</strong>.
+        <strong>Servidores separados + Salvamento duplo:</strong> o download pode demorar alguns
+        segundos para começar. Ao terminar, o arquivo é salvo automaticamente na{' '}
+        <strong>Biblioteca Offline do YSP</strong> e enviado para o seu aparelho (no iPhone, use{' '}
+        <strong>Salvar no celular</strong> para gravar no app Arquivos).
       </span>
     </div>
   );
@@ -31,8 +58,9 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({ apiBaseUrl, jobs, on
             Nenhum download ainda
           </h2>
           <p className="section-sub">
-            Cole um link do YouTube, Spotify, TikTok ou Instagram na aba Início. O servidor processa o
-            arquivo mesmo se você bloquear o iPhone, depois é só tocar em <strong>Salvar no iPhone</strong>.
+            Cole um link do YouTube, Spotify, TikTok ou Instagram na aba Início. O arquivo será
+            salvo automaticamente na sua <strong>Biblioteca Offline</strong> e disponibilizado para
+            salvar no smartphone.
           </p>
         </div>
       </div>
@@ -44,10 +72,12 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({ apiBaseUrl, jobs, on
       {separateServersNotice}
       {jobs.map((job) => {
         const pct = Math.round((job.progress || 0) * 100);
+        const autoSave = autoSaveByJob[job.id];
         const mainDownloadUrl =
           job.status === 'READY'
             ? yspApi.buildJobFileUrl(apiBaseUrl, job.id, job.downloadToken)
             : undefined;
+        const isZip = Boolean(job.fileName?.endsWith('.zip'));
 
         return (
           <article key={job.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -102,20 +132,60 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({ apiBaseUrl, jobs, on
                     color: '#6ee7a0'
                   }}
                 >
-                  <CheckCircle2 size={15} />
-                  <span>{job.statusLine}</span>
+                  {autoSave?.status === 'saving' ? (
+                    <>
+                      <Loader2 size={15} className="spin" color="#FFB020" />
+                      <span style={{ color: '#fde68a' }}>
+                        Salvando automaticamente na Biblioteca Offline...
+                      </span>
+                    </>
+                  ) : autoSave?.status === 'saved' ? (
+                    <>
+                      <CheckCircle2 size={15} />
+                      <span>Salvo na Biblioteca Offline · Pronto no celular</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 size={15} />
+                      <span>{job.statusLine}</span>
+                    </>
+                  )}
                 </div>
 
-                <a
-                  href={mainDownloadUrl}
-                  download={job.fileName || undefined}
-                  className="btn btn-primary btn-block"
-                >
-                  {job.fileName?.endsWith('.zip') ? <FolderArchive size={18} /> : <Download size={18} />}
-                  {job.fileName?.endsWith('.zip')
-                    ? 'Salvar ZIP da Playlist no iPhone'
-                    : 'Salvar no iPhone (Arquivos)'}
-                </a>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {autoSave?.libraryId && !isZip && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ flex: 1 }}
+                      onClick={() => onPlayLibraryId(autoSave.libraryId!)}
+                    >
+                      <Play size={16} />
+                      Tocar agora
+                    </button>
+                  )}
+
+                  {autoSave?.libraryId && !isZip ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ flex: 1 }}
+                      onClick={() => onExportLibraryId(autoSave.libraryId!)}
+                    >
+                      <Download size={16} />
+                      Salvar no celular
+                    </button>
+                  ) : (
+                    <a
+                      href={mainDownloadUrl}
+                      download={job.fileName || undefined}
+                      className="btn btn-primary btn-block"
+                    >
+                      {isZip ? <FolderArchive size={18} /> : <Download size={18} />}
+                      {isZip ? 'Salvar ZIP da Playlist no celular' : 'Salvar no celular (Arquivos)'}
+                    </a>
+                  )}
+                </div>
               </>
             )}
 
@@ -138,6 +208,7 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({ apiBaseUrl, jobs, on
                 }}
               >
                 {job.tracks.map((tr) => {
+                  const savedTrackLibId = autoSave?.savedTrackIds?.[tr.index];
                   const trackUrl =
                     tr.status === 'COMPLETED'
                       ? yspApi.buildJobFileUrl(apiBaseUrl, job.id, job.downloadToken, tr.index)
@@ -163,19 +234,43 @@ export const DownloadsTab: React.FC<DownloadsTabProps> = ({ apiBaseUrl, jobs, on
                             fontSize: '0.74rem'
                           }}
                         >
-                          {tr.errorMessage || tr.statusLine}
+                          {savedTrackLibId
+                            ? 'Salvo na Biblioteca Offline ✓'
+                            : tr.errorMessage || tr.statusLine}
                         </div>
                       </div>
-                      {trackUrl && (
-                        <a
-                          href={trackUrl}
-                          download={tr.fileName || undefined}
-                          className="btn btn-secondary btn-sm"
-                          style={{ flexShrink: 0 }}
-                        >
-                          <Download size={14} />
-                        </a>
-                      )}
+                      <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                        {savedTrackLibId && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => onPlayLibraryId(savedTrackLibId)}
+                            title="Tocar esta faixa"
+                          >
+                            <Play size={13} />
+                          </button>
+                        )}
+                        {savedTrackLibId ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onExportLibraryId(savedTrackLibId)}
+                            title="Salvar no celular"
+                          >
+                            <Download size={13} />
+                          </button>
+                        ) : (
+                          trackUrl && (
+                            <a
+                              href={trackUrl}
+                              download={tr.fileName || undefined}
+                              className="btn btn-secondary btn-sm"
+                            >
+                              <Download size={13} />
+                            </a>
+                          )
+                        )}
+                      </div>
                     </div>
                   );
                 })}

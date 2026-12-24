@@ -2,9 +2,11 @@ import cors from 'cors';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { JobManager } from './jobManager.js';
 import { MediaEngine } from './mediaEngine.js';
 import { SlidingWindowRateLimiter } from './rateLimit.js';
+import { StreamRegistry } from './streamRegistry.js';
 import { assertHttpUrl } from './urlUtils.js';
 
 const PORT = Number(process.env.PORT || 8787);
@@ -36,6 +38,7 @@ app.use(
 const engine = new MediaEngine();
 engine.warmHealthCache();
 const jobManager = new JobManager(engine);
+const streamRegistry = new StreamRegistry();
 
 const inspectLimiter = new SlidingWindowRateLimiter(
   Number(process.env.INSPECT_RPM || 20),
@@ -137,7 +140,7 @@ app.get('/api/health', (_req, res) => {
   const health = engine.getCachedHealthInfo();
   res.status(200).json({
     ok: health.ytDlpAvailable,
-    version: '1.0.0',
+    version: '1.1.0',
     ...health,
     cookiesConfigured: Boolean(engine.resolveCookiesFile()),
     limits: {
@@ -168,9 +171,85 @@ app.post('/api/inspect', async (req, res) => {
     const forceMode =
       req.body?.mode === 'single' || req.body?.mode === 'playlist' ? req.body.mode : undefined;
     const result = await engine.inspect(rawUrl, forceMode);
+    if (result.kind === 'single') {
+      if (result.directVideoStreamUrl) {
+        result.streamVideoToken = streamRegistry.register(
+          result.directVideoStreamUrl,
+          'video/mp4',
+          result.title
+        );
+      }
+      if (result.directAudioStreamUrl) {
+        result.streamAudioToken = streamRegistry.register(
+          result.directAudioStreamUrl,
+          'audio/mp4',
+          result.title
+        );
+      }
+    }
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Falha ao analisar link.' });
+  }
+});
+
+app.get('/api/stream/:token', async (req, res) => {
+  const entry = streamRegistry.resolve(req.params.token);
+  if (!entry) {
+    res.status(404).json({ error: 'Link de streaming expirado. Analise a mídia novamente.' });
+    return;
+  }
+
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+
+  try {
+    const headers: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    };
+    if (typeof req.headers.range === 'string') {
+      headers.Range = req.headers.range;
+    }
+
+    const upstream = await fetch(entry.upstreamUrl, {
+      headers,
+      redirect: 'follow',
+      signal: controller.signal
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(502).json({ error: `Falha ao abrir streaming (${upstream.status}).` });
+      return;
+    }
+
+    res.status(upstream.status);
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || entry.mimeType);
+    res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    const contentRange = upstream.headers.get('content-range');
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+    nodeStream.on('error', () => {
+      if (!res.headersSent) res.status(502).end();
+      else res.end();
+    });
+    nodeStream.pipe(res);
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    if (!res.headersSent) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Erro ao transmitir mídia.'
+      });
+    }
   }
 });
 
@@ -250,6 +329,6 @@ app.delete('/api/jobs/:id', (req, res) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[YSP PWA Server v1.0.0] Rodando em http://0.0.0.0:${PORT}`);
+  console.log(`[YSP PWA Server v1.1.0] Rodando em http://0.0.0.0:${PORT}`);
   console.log(`[YSP PWA Server] Origens CORS permitidas: ${ALLOWED_ORIGINS.join(', ')}`);
 });

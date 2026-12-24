@@ -24,6 +24,8 @@ export interface ExtractedMediaInfo {
   directVideoStreamUrl?: string;
   directVideoHasAudio?: boolean;
   directAudioStreamUrl?: string;
+  streamVideoToken?: string;
+  streamAudioToken?: string;
   videoOptions: FormatOption[];
   audioOptions: FormatOption[];
 }
@@ -108,3 +110,43 @@ export interface ServerHealth {
     storedJobs: number;
   };
 }
+
+export interface LibraryMediaItem {
+  id: string;
+  title: string;
+  artist: string;
+  mediaType: MediaType;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  durationSec: number;
+  thumbnailUrl?: string;
+  formatLabel: string;
+  sourceJobId?: string;
+  createdAt: number;
+}
+
+export interface LibraryPlaylist {
+  id: string;
+  name: string;
+  itemIds: string[];
+  thumbnailUrl?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PlayableTrack {
+  id: string;
+  title: string;
+  artist: string;
+  mediaType: MediaType;
+  thumbnailUrl?: string;
+  durationSec?: number;
+  source: 'offline' | 'stream';
+  libraryId?: string;
+  streamUrl?: string;
+  fileName?: string;
+  formatLabel?: string;
+}
+
+export type RepeatMode = 'off' | 'all' | 'one';
