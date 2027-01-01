@@ -22,6 +22,7 @@ ENV ALLOWED_ORIGINS=https://jonasmikea.github.io
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 COPY --from=builder /app/dist ./dist
+COPY src/ytdlp_worker.py ./dist/ytdlp_worker.py
 
 EXPOSE 8787
 CMD ["node", "dist/index.js"]

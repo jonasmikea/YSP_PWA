@@ -7,6 +7,8 @@ import { JobManager } from './jobManager.js';
 import { MediaEngine } from './mediaEngine.js';
 import { SlidingWindowRateLimiter } from './rateLimit.js';
 import { StreamRegistry } from './streamRegistry.js';
+import { fastInspectMediaPreview } from './fastYoutube.js';
+import type { InspectResponse } from './types.js';
 import { assertHttpUrl } from './urlUtils.js';
 
 const PORT = Number(process.env.PORT || 8787);
@@ -140,8 +142,9 @@ app.get('/api/health', (_req, res) => {
   const health = engine.getCachedHealthInfo();
   res.status(200).json({
     ok: health.ytDlpAvailable,
-    version: '1.1.0',
+    version: '1.2.0',
     ...health,
+    warmWorkersReady: engine.hasWarmWorkers(),
     cookiesConfigured: Boolean(engine.resolveCookiesFile()),
     limits: {
       maxConcurrentJobs: jobManager.maxConcurrentJobs,
@@ -164,6 +167,48 @@ app.get('/api/search', async (req, res) => {
   }
 });
 
+function attachStreamTokens(result: InspectResponse): InspectResponse {
+  if (result.kind !== 'single') return result;
+  const copy = { ...result };
+  if (copy.directVideoStreamUrl) {
+    copy.streamVideoToken = streamRegistry.register(
+      copy.directVideoStreamUrl,
+      'video/mp4',
+      copy.title
+    );
+  }
+  if (copy.directAudioStreamUrl) {
+    copy.streamAudioToken = streamRegistry.register(
+      copy.directAudioStreamUrl,
+      'audio/mp4',
+      copy.title
+    );
+  }
+  return copy;
+}
+
+app.post('/api/inspect/fast', async (req, res) => {
+  if (!applyRateLimit(inspectLimiter, req, res)) return;
+  try {
+    const rawUrl = assertHttpUrl(req.body?.url);
+    const forceMode =
+      req.body?.mode === 'single' || req.body?.mode === 'playlist' ? req.body.mode : undefined;
+    const cached = engine.getCachedInspect(rawUrl, forceMode);
+    if (cached) {
+      res.json({ fast: true, full: true, data: attachStreamTokens(cached) });
+      return;
+    }
+    const preview = await fastInspectMediaPreview(rawUrl);
+    if (!preview) {
+      res.json({ fast: false });
+      return;
+    }
+    res.json({ fast: true, full: false, data: preview });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Falha ao analisar link.' });
+  }
+});
+
 app.post('/api/inspect', async (req, res) => {
   if (!applyRateLimit(inspectLimiter, req, res)) return;
   try {
@@ -171,23 +216,7 @@ app.post('/api/inspect', async (req, res) => {
     const forceMode =
       req.body?.mode === 'single' || req.body?.mode === 'playlist' ? req.body.mode : undefined;
     const result = await engine.inspect(rawUrl, forceMode);
-    if (result.kind === 'single') {
-      if (result.directVideoStreamUrl) {
-        result.streamVideoToken = streamRegistry.register(
-          result.directVideoStreamUrl,
-          'video/mp4',
-          result.title
-        );
-      }
-      if (result.directAudioStreamUrl) {
-        result.streamAudioToken = streamRegistry.register(
-          result.directAudioStreamUrl,
-          'audio/mp4',
-          result.title
-        );
-      }
-    }
-    res.json(result);
+    res.json(attachStreamTokens(result));
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Falha ao analisar link.' });
   }
@@ -329,6 +358,6 @@ app.delete('/api/jobs/:id', (req, res) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[YSP PWA Server v1.1.0] Rodando em http://0.0.0.0:${PORT}`);
+  console.log(`[YSP PWA Server v1.2.0] Rodando em http://0.0.0.0:${PORT}`);
   console.log(`[YSP PWA Server] Origens CORS permitidas: ${ALLOWED_ORIGINS.join(', ')}`);
 });

@@ -26,6 +26,7 @@ import type {
 } from './types';
 import {
   APP_VERSION,
+  buildInstantSearchPreview,
   extractFirstUrl,
   extractShortcutUrlParam,
   formatDuration,
@@ -71,6 +72,10 @@ export const App: React.FC = () => {
   const [results, setResults] = useState<SearchResultItem[]>([]);
 
   const [sheet, setSheet] = useState<InspectSheetState>({ kind: 'hidden' });
+  const inspectSeqRef = useRef(0);
+  const inspectCacheRef = useRef<Map<string, { data: import('./types').InspectResponse; expiresAt: number }>>(
+    new Map()
+  );
   const [jobs, setJobs] = useState<DownloadJobPublic[]>([]);
   const [autoSaveByJob, setAutoSaveByJob] = useState<Record<string, JobAutoSaveState>>({});
   const autoSaveStartedRef = useRef<Set<string>>(new Set());
@@ -132,19 +137,76 @@ export const App: React.FC = () => {
   }, [apiBaseUrl, refreshHealth]);
 
   const inspectUrl = useCallback(
-    async (rawUrl: string) => {
+    async (rawUrl: string, instantPreview?: ExtractedMediaInfo) => {
       const clean = extractFirstUrl(rawUrl) || rawUrl.trim();
       if (!clean) return;
-      setSheet({ kind: 'loading', url: clean });
+      const seq = ++inspectSeqRef.current;
+
+      // 1. Instant 0ms hit from local 5-minute client cache
+      const cached = inspectCacheRef.current.get(clean);
+      if (cached && cached.expiresAt > Date.now()) {
+        setSheet({ kind: 'ready', data: cached.data, hydrating: false });
+        return;
+      }
+
+      // 2. If called from a search result, open options sheet at 0ms immediately!
+      if (instantPreview) {
+        setSheet({ kind: 'ready', data: instantPreview, hydrating: true });
+      } else {
+        setSheet({ kind: 'loading', url: clean });
+      }
+
+      let fullResolved = false;
+
+      // 3. For pasted URLs (YouTube / Spotify), race fast preview (~0.4s) in parallel
+      if (!instantPreview) {
+        void yspApi
+          .inspectUrlFast(apiBaseUrl, clean)
+          .then((fastRes) => {
+            if (fullResolved || inspectSeqRef.current !== seq) return;
+            if (fastRes.fast && fastRes.data) {
+              if (fastRes.full) {
+                fullResolved = true;
+                inspectCacheRef.current.set(clean, {
+                  data: fastRes.data,
+                  expiresAt: Date.now() + 5 * 60_000
+                });
+                setSheet({ kind: 'ready', data: fastRes.data, hydrating: false });
+              } else {
+                setSheet({ kind: 'ready', data: fastRes.data, hydrating: true });
+              }
+            }
+          })
+          .catch(() => {
+            // ignore fast preview errors — full inspect handles everything
+          });
+      }
+
       try {
         const data = await yspApi.inspectUrl(apiBaseUrl, clean);
-        setSheet({ kind: 'ready', data });
-      } catch (err) {
-        setSheet({
-          kind: 'error',
-          url: clean,
-          message: err instanceof Error ? err.message : 'Falha ao analisar o link.'
+        fullResolved = true;
+        inspectCacheRef.current.set(clean, {
+          data,
+          expiresAt: Date.now() + 5 * 60_000
         });
+        if (inspectSeqRef.current === seq) {
+          setSheet((prev) => (prev.kind === 'hidden' ? prev : { kind: 'ready', data, hydrating: false }));
+        }
+      } catch (err) {
+        fullResolved = true;
+        if (inspectSeqRef.current === seq) {
+          setSheet((prev) => {
+            // Keep instant preview clickable for download if it's already open; only replace loading state with error
+            if (prev.kind === 'ready') {
+              return { ...prev, hydrating: false };
+            }
+            return {
+              kind: 'error',
+              url: clean,
+              message: err instanceof Error ? err.message : 'Falha ao analisar o link.'
+            };
+          });
+        }
       }
     },
     [apiBaseUrl]
@@ -788,12 +850,12 @@ export const App: React.FC = () => {
             {results.length > 0 && (
               <div className="result-list">
                 {results.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="result-row"
-                    onClick={() => void inspectUrl(item.webpageUrl)}
-                  >
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="result-row"
+                      onClick={() => void inspectUrl(item.webpageUrl, buildInstantSearchPreview(item))}
+                    >
                     <div className="thumb-wrap">
                       {item.thumbnailUrl && <img src={item.thumbnailUrl} alt={item.title} />}
                       <span className="duration-badge">{formatDuration(item.durationSec)}</span>
@@ -926,7 +988,10 @@ export const App: React.FC = () => {
       <InspectSheet
         state={sheet}
         maxPlaylistItems={health?.limits.maxPlaylistItems ?? 25}
-        onClose={() => setSheet({ kind: 'hidden' })}
+        onClose={() => {
+          inspectSeqRef.current += 1;
+          setSheet({ kind: 'hidden' });
+        }}
         onRetry={(url) => void inspectUrl(url)}
         onStreamPreview={handleStreamPreview}
         onDownloadSingle={(info, opt) => void handleDownloadSingle(info, opt)}

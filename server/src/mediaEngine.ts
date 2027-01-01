@@ -18,6 +18,9 @@ import {
   type RawFormatInfo
 } from './urlUtils.js';
 import { SpotifyResolver } from './spotifyResolver.js';
+import { TtlCache } from './cache.js';
+import { fastSearchYouTubeInnertube } from './fastYoutube.js';
+import { YtDlpWorkerPool } from './ytdlpWorkerPool.js';
 
 interface ExecResult {
   stdout: string;
@@ -40,6 +43,23 @@ export class MediaEngine {
     ffmpegAvailable: boolean;
   }> | null = null;
   private resolvedCookiesFile: string | null | undefined = undefined;
+  private readonly searchCache = new TtlCache<SearchResultItem[]>(10 * 60_000, 300);
+  private readonly inspectCache = new TtlCache<InspectResponse>(10 * 60_000, 250);
+  private readonly spotifyMatchCache = new TtlCache<string>(60 * 60_000, 500);
+  private readonly workerPool: YtDlpWorkerPool | null;
+
+  constructor() {
+    this.workerPool = process.env.VITEST ? null : new YtDlpWorkerPool();
+  }
+
+  hasWarmWorkers(): boolean {
+    return Boolean(this.workerPool?.hasReadyWorker());
+  }
+
+  getCachedInspect(rawUrl: string, forceMode?: 'single' | 'playlist'): InspectResponse | undefined {
+    const key = `${forceMode || 'auto'}:${rawUrl.trim()}`;
+    return this.inspectCache.get(key);
+  }
 
   resolveCookiesFile(): string | null {
     if (this.resolvedCookiesFile !== undefined) return this.resolvedCookiesFile;
@@ -240,40 +260,55 @@ export class MediaEngine {
     const cleanQuery = query.replace(/[\r\n\0]/g, ' ').trim();
     if (!cleanQuery) return [];
     const safeLimit = Math.max(1, Math.min(20, limit));
-    const binary = await this.requireYtDlp();
-    const res = await this.runCommand(
-      binary,
-      [
-        '--flat-playlist',
-        '--dump-json',
-        '--no-warnings',
-        '--skip-download',
-        ...this.getCookiesArgs(),
-        '--',
-        `ytsearch${safeLimit}:${cleanQuery}`
-      ],
-      45_000
-    );
-    if (res.code !== 0 && !res.stdout.trim()) {
-      throw new Error(extractCleanError(res.stderr));
-    }
-    return this.parseSearchJsonLines(res.stdout);
+    const cacheKey = `${safeLimit}:${cleanQuery.toLowerCase()}`;
+
+    return this.searchCache.getOrCompute(cacheKey, async () => {
+      // Fast path: direct YouTube Innertube JSON (~0.3-0.9s, zero Python process spawn)
+      const directItems = await fastSearchYouTubeInnertube(cleanQuery, safeLimit);
+      if (directItems.length > 0) {
+        return directItems;
+      }
+
+      // Fallback: yt-dlp ytsearch
+      const binary = await this.requireYtDlp();
+      const res = await this.runCommand(
+        binary,
+        [
+          '--flat-playlist',
+          '--dump-json',
+          '--no-warnings',
+          '--skip-download',
+          ...this.getCookiesArgs(),
+          '--',
+          `ytsearch${safeLimit}:${cleanQuery}`
+        ],
+        45_000
+      );
+      if (res.code !== 0 && !res.stdout.trim()) {
+        throw new Error(extractCleanError(res.stderr));
+      }
+      return this.parseSearchJsonLines(res.stdout);
+    });
   }
 
   async inspect(rawUrl: string, forceMode?: 'single' | 'playlist'): Promise<InspectResponse> {
     let safeUrl = assertHttpUrl(rawUrl);
-    if (SpotifyResolver.isShortSpotifyUrl(safeUrl)) {
-      safeUrl = assertHttpUrl(await SpotifyResolver.resolveCanonicalUrl(safeUrl));
-    }
+    const initialKey = `${forceMode || 'auto'}:${safeUrl}`;
 
-    const kind = UrlDetector.classifyUrl(safeUrl);
-    const shouldInspectPlaylist =
-      forceMode === 'playlist' || (forceMode !== 'single' && kind === 'PURE_PLAYLIST');
+    return this.inspectCache.getOrCompute(initialKey, async () => {
+      if (SpotifyResolver.isShortSpotifyUrl(safeUrl)) {
+        safeUrl = assertHttpUrl(await SpotifyResolver.resolveCanonicalUrl(safeUrl));
+      }
 
-    if (shouldInspectPlaylist) {
-      return this.extractPlaylistInfo(safeUrl);
-    }
-    return this.extractMediaInfo(safeUrl);
+      const kind = UrlDetector.classifyUrl(safeUrl);
+      const shouldInspectPlaylist =
+        forceMode === 'playlist' || (forceMode !== 'single' && kind === 'PURE_PLAYLIST');
+
+      if (shouldInspectPlaylist) {
+        return this.extractPlaylistInfo(safeUrl);
+      }
+      return this.extractMediaInfo(safeUrl);
+    });
   }
 
   async resolveSpotifyTrackToYouTubeUrl(
@@ -281,40 +316,43 @@ export class MediaEngine {
     artist: string,
     durationSec: number
   ): Promise<string> {
-    const topicQuery = SpotifyResolver.buildTopicSearchQuery(title, artist);
-    const topicCandidates = await this.searchYouTube(topicQuery, 6).catch(() => []);
-    const bestTopic = SpotifyResolver.pickBestYouTubeMatch(topicCandidates, title, artist, durationSec);
-    const bestTopicScore = bestTopic
-      ? SpotifyResolver.scoreYouTubeCandidate({
-          candidateTitle: bestTopic.title,
-          candidateChannel: bestTopic.uploader,
-          candidateDurationSec: bestTopic.durationSec,
-          spotifyTitle: title,
-          spotifyArtist: artist,
-          spotifyDurationSec: durationSec
-        })
-      : Number.NEGATIVE_INFINITY;
+    const cacheKey = `${artist.toLowerCase().trim()}|${title.toLowerCase().trim()}`;
+    return this.spotifyMatchCache.getOrCompute(cacheKey, async () => {
+      const topicQuery = SpotifyResolver.buildTopicSearchQuery(title, artist);
+      const topicCandidates = await this.searchYouTube(topicQuery, 6).catch(() => []);
+      const bestTopic = SpotifyResolver.pickBestYouTubeMatch(topicCandidates, title, artist, durationSec);
+      const bestTopicScore = bestTopic
+        ? SpotifyResolver.scoreYouTubeCandidate({
+            candidateTitle: bestTopic.title,
+            candidateChannel: bestTopic.uploader,
+            candidateDurationSec: bestTopic.durationSec,
+            spotifyTitle: title,
+            spotifyArtist: artist,
+            spotifyDurationSec: durationSec
+          })
+        : Number.NEGATIVE_INFINITY;
 
-    if (bestTopic && bestTopicScore >= 40) {
-      return bestTopic.webpageUrl;
-    }
-
-    const audioQuery = SpotifyResolver.buildAudioSearchQuery(title, artist);
-    const audioCandidates = await this.searchYouTube(audioQuery, 6).catch(() => []);
-    const seen = new Set<string>();
-    const combined: SearchResultItem[] = [];
-    for (const c of [...topicCandidates, ...audioCandidates]) {
-      if (!seen.has(c.id)) {
-        seen.add(c.id);
-        combined.push(c);
+      if (bestTopic && bestTopicScore >= 40) {
+        return bestTopic.webpageUrl;
       }
-    }
 
-    const bestOverall = SpotifyResolver.pickBestYouTubeMatch(combined, title, artist, durationSec);
-    if (!bestOverall) {
-      throw new Error(SpotifyResolver.unavailableTrackMessage(title, artist));
-    }
-    return bestOverall.webpageUrl;
+      const audioQuery = SpotifyResolver.buildAudioSearchQuery(title, artist);
+      const audioCandidates = await this.searchYouTube(audioQuery, 6).catch(() => []);
+      const seen = new Set<string>();
+      const combined: SearchResultItem[] = [];
+      for (const c of [...topicCandidates, ...audioCandidates]) {
+        if (!seen.has(c.id)) {
+          seen.add(c.id);
+          combined.push(c);
+        }
+      }
+
+      const bestOverall = SpotifyResolver.pickBestYouTubeMatch(combined, title, artist, durationSec);
+      if (!bestOverall) {
+        throw new Error(SpotifyResolver.unavailableTrackMessage(title, artist));
+      }
+      return bestOverall.webpageUrl;
+    });
   }
 
   async extractMediaInfo(rawUrl: string): Promise<ExtractedMediaInfo> {
@@ -342,41 +380,76 @@ export class MediaEngine {
 
   private async extractMediaInfoInternal(url: string): Promise<ExtractedMediaInfo> {
     const safeUrl = assertHttpUrl(url);
-    const binary = await this.requireYtDlp();
-    const baseArgs = [
-      '--no-playlist',
-      '--dump-single-json',
-      '--no-warnings',
-      '--skip-download',
-      ...this.getCookiesArgs()
-    ];
-    let res = await this.runCommand(binary, [...baseArgs, '--', safeUrl], 60_000);
+    let info: Record<string, any> | null = null;
 
-    if (res.code !== 0 || !res.stdout.trim()) {
-      const firstErr = res.stderr || res.stdout;
-      if (MediaEngine.shouldRetryWithImpersonate(safeUrl, firstErr)) {
-        const retryRes = await this.runCommand(
-          binary,
-          [...baseArgs, '--impersonate', 'chrome', '--', safeUrl],
-          60_000
-        );
-        if (retryRes.code === 0 && retryRes.stdout.trim()) {
-          res = retryRes;
+    // Fast path: warm persistent Python yt-dlp worker (skips Python startup + keeps HTTP warm)
+    if (this.workerPool?.hasReadyWorker()) {
+      try {
+        info = await this.workerPool.extract({
+          url: safeUrl,
+          mode: 'single',
+          cookiesFile: this.resolveCookiesFile(),
+          timeoutMs: 60_000
+        });
+      } catch (workerErr) {
+        const msg = workerErr instanceof Error ? workerErr.message : String(workerErr);
+        if (MediaEngine.shouldRetryWithImpersonate(safeUrl, msg)) {
+          try {
+            info = await this.workerPool.extract({
+              url: safeUrl,
+              mode: 'single',
+              cookiesFile: this.resolveCookiesFile(),
+              impersonate: true,
+              timeoutMs: 60_000
+            });
+          } catch {
+            // Fall through to CLI fallback
+          }
+        }
+        if (!info && /sign in to confirm you.?re not a bot/i.test(msg)) {
+          throw new Error(extractCleanError(msg));
         }
       }
     }
 
-    if (res.code !== 0 || !res.stdout.trim()) {
-      throw new Error(extractCleanError(res.stderr || res.stdout));
+    if (!info) {
+      const binary = await this.requireYtDlp();
+      const baseArgs = [
+        '--no-playlist',
+        '--dump-single-json',
+        '--no-warnings',
+        '--skip-download',
+        '--extractor-args',
+        'youtube:skip=hls,dash,translated_subs',
+        ...this.getCookiesArgs()
+      ];
+      let res = await this.runCommand(binary, [...baseArgs, '--', safeUrl], 60_000);
+
+      if (res.code !== 0 || !res.stdout.trim()) {
+        const firstErr = res.stderr || res.stdout;
+        if (MediaEngine.shouldRetryWithImpersonate(safeUrl, firstErr)) {
+          const retryRes = await this.runCommand(
+            binary,
+            [...baseArgs, '--impersonate', 'chrome', '--', safeUrl],
+            60_000
+          );
+          if (retryRes.code === 0 && retryRes.stdout.trim()) {
+            res = retryRes;
+          }
+        }
+      }
+
+      if (res.code !== 0 || !res.stdout.trim()) {
+        throw new Error(extractCleanError(res.stderr || res.stdout));
+      }
+
+      const jsonLine = res.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.startsWith('{') && l.endsWith('}'));
+      if (!jsonLine) throw new Error('Resposta JSON inválida do extrator.');
+      info = JSON.parse(jsonLine) as Record<string, any>;
     }
-
-    const jsonLine = res.stdout
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => l.startsWith('{') && l.endsWith('}'));
-    if (!jsonLine) throw new Error('Resposta JSON inválida do extrator.');
-
-    const info = JSON.parse(jsonLine) as Record<string, any>;
     const rawFormats: RawFormatInfo[] = Array.isArray(info.formats)
       ? info.formats.map((f: any) => ({
           formatId: f.format_id,
@@ -426,34 +499,50 @@ export class MediaEngine {
       return SpotifyResolver.toExtractedPlaylistInfo(collection);
     }
 
-    const binary = await this.requireYtDlp();
     const canonical = assertHttpUrl(UrlDetector.toCanonicalPlaylistUrl(safeUrl));
-    const res = await this.runCommand(
-      binary,
-      [
-        '--flat-playlist',
-        '--dump-single-json',
-        '--no-warnings',
-        '--skip-download',
-        '--ignore-errors',
-        ...this.getCookiesArgs(),
-        '--',
-        canonical
-      ],
-      90_000
-    );
-    if (res.code !== 0 && !res.stdout.trim()) {
-      throw new Error(extractCleanError(res.stderr));
+    let root: Record<string, any> | null = null;
+
+    if (this.workerPool?.hasReadyWorker()) {
+      try {
+        root = await this.workerPool.extract({
+          url: canonical,
+          mode: 'playlist',
+          cookiesFile: this.resolveCookiesFile(),
+          timeoutMs: 90_000
+        });
+      } catch {
+        // Fall through to CLI fallback
+      }
     }
 
-    const jsonLine = res.stdout
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .reverse()
-      .find((l) => l.startsWith('{') && l.endsWith('}'));
-    if (!jsonLine) throw new Error('Não foi possível ler os itens desta playlist.');
+    if (!root) {
+      const binary = await this.requireYtDlp();
+      const res = await this.runCommand(
+        binary,
+        [
+          '--flat-playlist',
+          '--dump-single-json',
+          '--no-warnings',
+          '--skip-download',
+          '--ignore-errors',
+          ...this.getCookiesArgs(),
+          '--',
+          canonical
+        ],
+        90_000
+      );
+      if (res.code !== 0 && !res.stdout.trim()) {
+        throw new Error(extractCleanError(res.stderr));
+      }
 
-    const root = JSON.parse(jsonLine) as Record<string, any>;
+      const jsonLine = res.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .reverse()
+        .find((l) => l.startsWith('{') && l.endsWith('}'));
+      if (!jsonLine) throw new Error('Não foi possível ler os itens desta playlist.');
+      root = JSON.parse(jsonLine) as Record<string, any>;
+    }
     const rawEntries: any[] = Array.isArray(root.entries) ? root.entries : [];
     const playlistTitle = root.title || 'Playlist';
     const playlistUploader = root.uploader || root.channel || 'YouTube';
@@ -507,6 +596,10 @@ export class MediaEngine {
       '--no-part',
       '--newline',
       '--force-overwrites',
+      '--concurrent-fragments',
+      '4',
+      '--extractor-args',
+      'youtube:skip=hls,dash,translated_subs',
       '--retries',
       '3',
       '--fragment-retries',

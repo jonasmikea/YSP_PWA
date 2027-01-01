@@ -7,7 +7,7 @@ import type {
   ServerHealth
 } from './types';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 const STORAGE_API_KEY = 'ysp_pwa_api_base_url';
 const URL_REGEX = /https?:\/\/[^\s<>"]+/i;
 
@@ -99,6 +99,110 @@ export function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export function buildInstantSearchPreview(item: SearchResultItem): import('./types').ExtractedMediaInfo {
+  const dur = item.durationSec || 0;
+  const est = (kbps: number): number | undefined =>
+    dur > 0 ? Math.floor(((kbps * 1000) / 8) * dur) : undefined;
+
+  return {
+    kind: 'single',
+    sourceUrl: item.webpageUrl,
+    title: item.title,
+    uploader: item.uploader,
+    durationSec: dur,
+    thumbnailUrl: item.thumbnailUrl,
+    extractor: 'youtube',
+    videoOptions: [
+      {
+        id: 'video_1080',
+        label: 'Full HD 1080p',
+        subLabel: '1080p · MP4',
+        container: 'mp4',
+        mediaType: 'VIDEO',
+        formatSelector:
+          'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best',
+        height: 1080
+      },
+      {
+        id: 'video_720',
+        label: 'HD 720p',
+        subLabel: '720p · MP4',
+        container: 'mp4',
+        mediaType: 'VIDEO',
+        formatSelector:
+          'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best',
+        height: 720
+      },
+      {
+        id: 'video_480',
+        label: 'SD 480p',
+        subLabel: '480p · MP4',
+        container: 'mp4',
+        mediaType: 'VIDEO',
+        formatSelector:
+          'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best',
+        height: 480
+      },
+      {
+        id: 'video_360',
+        label: 'Rápido 360p',
+        subLabel: '360p · MP4',
+        container: 'mp4',
+        mediaType: 'VIDEO',
+        formatSelector:
+          'bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best',
+        height: 360
+      }
+    ],
+    audioOptions: [
+      {
+        id: 'audio_mp3_320',
+        label: 'MP3 320 kbps',
+        subLabel: 'Máxima qualidade · Compatível iOS',
+        container: 'mp3',
+        mediaType: 'AUDIO',
+        formatSelector: 'bestaudio/best',
+        audioFormat: 'mp3',
+        audioQuality: '320K',
+        estimatedSizeBytes: est(320)
+      },
+      {
+        id: 'audio_mp3_192',
+        label: 'MP3 192 kbps',
+        subLabel: 'Balanceado · Recomendado',
+        container: 'mp3',
+        mediaType: 'AUDIO',
+        formatSelector: 'bestaudio/best',
+        audioFormat: 'mp3',
+        audioQuality: '192K',
+        estimatedSizeBytes: est(192)
+      },
+      {
+        id: 'audio_m4a',
+        label: 'M4A (AAC Nativo iOS)',
+        subLabel: 'Ótimo no iPhone · Capa ID3',
+        container: 'm4a',
+        mediaType: 'AUDIO',
+        formatSelector: 'bestaudio[ext=m4a]/bestaudio/best',
+        audioFormat: 'm4a',
+        audioQuality: '0',
+        estimatedSizeBytes: est(160)
+      },
+      {
+        id: 'audio_opus',
+        label: 'OPUS Original',
+        subLabel: 'Leve · Alta eficiência',
+        container: 'opus',
+        mediaType: 'AUDIO',
+        formatSelector: 'bestaudio/best',
+        audioFormat: 'opus',
+        audioQuality: '0',
+        estimatedSizeBytes: est(128)
+      }
+    ]
+  };
+}
+
 export function isIosSafari(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent;
@@ -150,6 +254,21 @@ export const yspApi = {
       method: 'POST',
       body: JSON.stringify({ url, mode })
     });
+  },
+
+  inspectUrlFast(
+    baseUrl: string,
+    url: string,
+    mode?: 'single' | 'playlist'
+  ): Promise<{ fast: boolean; full?: boolean; data?: InspectResponse }> {
+    return apiFetch<{ fast: boolean; full?: boolean; data?: InspectResponse }>(
+      baseUrl,
+      '/api/inspect/fast',
+      {
+        method: 'POST',
+        body: JSON.stringify({ url, mode })
+      }
+    );
   },
 
   createSingleJob(

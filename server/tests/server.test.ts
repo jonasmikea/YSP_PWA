@@ -4,6 +4,8 @@ import { SpotifyResolver } from '../src/spotifyResolver.js';
 import { SlidingWindowRateLimiter } from '../src/rateLimit.js';
 import { MediaEngine } from '../src/mediaEngine.js';
 import { StreamRegistry } from '../src/streamRegistry.js';
+import { TtlCache } from '../src/cache.js';
+import { extractYouTubeVideoId, parseDurationLabelToSec } from '../src/fastYoutube.js';
 
 describe('YSP PWA Server — Security, Spotify & Format utilities', () => {
   it('blocks CWE-88 argument injection and appends -- before URLs', () => {
@@ -95,5 +97,28 @@ describe('YSP PWA Server — Security, Spotify & Format utilities', () => {
     expect(registry.resolve(token, 2_000)?.upstreamUrl).toBe('https://cdn.example.com/audio.m4a');
     expect(registry.resolve('unknown-token', 2_000)).toBeNull();
     expect(registry.resolve(token, 7_000)).toBeNull();
+  });
+
+  it('coalesces concurrent cache lookups and parses fast YouTube metadata helpers', async () => {
+    const cache = new TtlCache<number>(5_000, 10);
+    let calls = 0;
+    const compute = () =>
+      new Promise<number>((resolve) => {
+        calls += 1;
+        setTimeout(() => resolve(42), 15);
+      });
+
+    const [a, b] = await Promise.all([
+      cache.getOrCompute('same-key', compute),
+      cache.getOrCompute('same-key', compute)
+    ]);
+    expect(a).toBe(42);
+    expect(b).toBe(42);
+    expect(calls).toBe(1);
+
+    expect(extractYouTubeVideoId('https://youtu.be/Af0YMJ6IBS4?si=abc')).toBe('Af0YMJ6IBS4');
+    expect(extractYouTubeVideoId('https://www.youtube.com/shorts/shYSG-bWD_4')).toBe('shYSG-bWD_4');
+    expect(parseDurationLabelToSec('4:35')).toBe(275);
+    expect(parseDurationLabelToSec('1:02:03')).toBe(3723);
   });
 });

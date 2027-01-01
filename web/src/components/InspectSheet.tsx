@@ -23,7 +23,7 @@ export type InspectSheetState =
   | { kind: 'hidden' }
   | { kind: 'loading'; url: string }
   | { kind: 'error'; url: string; message: string }
-  | { kind: 'ready'; data: InspectResponse };
+  | { kind: 'ready'; data: InspectResponse; hydrating?: boolean };
 
 interface InspectSheetProps {
   state: InspectSheetState;
@@ -97,15 +97,22 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
   useEffect(() => {
     if (state.kind !== 'ready') return;
     if (state.data.kind === 'single') {
-      const preferAudio = state.data.extractor.toLowerCase().includes('spotify');
-      const initial = preferAudio
-        ? state.data.audioOptions[1] || state.data.audioOptions[0]
-        : state.data.videoOptions.find((o) => o.height === 720 || o.height === 1080) ||
-          state.data.videoOptions[0] ||
-          state.data.audioOptions[0];
-      setSelectedOptionId(initial?.id || '');
+      const single = state.data;
+      const all = [...single.videoOptions, ...single.audioOptions];
+      setSelectedOptionId((prev) => {
+        if (prev && all.some((o) => o.id === prev)) return prev;
+        const preferAudio = single.extractor.toLowerCase().includes('spotify');
+        const initial = preferAudio
+          ? single.audioOptions[1] || single.audioOptions[0]
+          : single.videoOptions.find((o) => o.height === 720 || o.height === 1080) ||
+            single.videoOptions[0] ||
+            single.audioOptions[0];
+        return initial?.id || '';
+      });
     } else {
-      setSelectedOptionId(PLAYLIST_FORMATS[0].id);
+      setSelectedOptionId((prev) =>
+        prev && PLAYLIST_FORMATS.some((o) => o.id === prev) ? prev : PLAYLIST_FORMATS[0].id
+      );
       setSelectedIds(
         new Set(state.data.entries.slice(0, maxPlaylistItems).map((entry) => entry.id))
       );
@@ -198,10 +205,10 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
               </div>
 
               {/* Stream directly in Global Persistent Player */}
-              {(state.data.streamVideoToken ||
-                state.data.streamAudioToken ||
-                state.data.directVideoStreamUrl ||
-                state.data.directAudioStreamUrl) && (
+              {state.data.streamVideoToken ||
+              state.data.streamAudioToken ||
+              state.data.directVideoStreamUrl ||
+              state.data.directAudioStreamUrl ? (
                 <div style={{ display: 'flex', gap: 8 }}>
                   {(state.data.streamAudioToken || state.data.directAudioStreamUrl) && (
                     <button
@@ -226,7 +233,24 @@ export const InspectSheet: React.FC<InspectSheetProps> = ({
                     </button>
                   )}
                 </div>
-              )}
+              ) : state.hydrating ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '8px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(255,255,255,0.04)',
+                    border: '1px solid var(--border)',
+                    fontSize: '0.78rem',
+                    color: 'var(--ink-muted)'
+                  }}
+                >
+                  <Loader2 size={14} className="spin" color="#FF3B5C" />
+                  <span>Carregando streaming e tamanhos exatos... (já pode baixar abaixo!)</span>
+                </div>
+              ) : null}
 
               {/* Audio Formats */}
               <div>
